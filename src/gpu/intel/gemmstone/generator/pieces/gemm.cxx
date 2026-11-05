@@ -285,7 +285,6 @@ void Generator<hw>::gemm(GEMMProblem &problem, GEMMStrategy &strategy, GEMMState
         state.tmpCScales = state.ra.alloc_range(n_regs);
     }
 
-#ifndef GEMMSTONE_STANDALONE
     if (problem.postOps.cStochasticRound) {
         state.inputs.sroundSeed = state.ra.alloc_sub(DataType::ud, getHint(HintType::LongTerm, strategy));
         vector<Subregister> srcs;
@@ -293,7 +292,6 @@ void Generator<hw>::gemm(GEMMProblem &problem, GEMMStrategy &strategy, GEMMState
         auto seedLoad = loadScalars(Type::u32, srcs, strategy, state);
         mov(1, state.inputs.sroundSeed, seedLoad);
     }
-#endif
 
     // 2D scale address handling.
     if (problem.aScale2D() && state.inputs.offsetAScale.isValid())
@@ -319,6 +317,15 @@ void Generator<hw>::gemm(GEMMProblem &problem, GEMMStrategy &strategy, GEMMState
     if (problem.bqGroupN == 0) problem.bqGroupN = 1;
     if (problem.cqGroupM == 0) problem.cqGroupM = 1;
     if (problem.cqGroupN == 0) problem.cqGroupN = 1;
+
+    if (problem.hasCMXScale()) {
+        // Temporary storage for generated MX scales: the injector writes one
+        // dword-strided scale per M group per column before they are stored via C_scaleLayout.
+        if (problem.cqGroupM != 32 || problem.cqGroupN != 1) stub("Unexpected MX C scale groups");
+        if (strategy.unroll[LoopM] % problem.cqGroupM) stub();
+        int n_scales = (strategy.unroll[LoopM] / problem.cqGroupM) * strategy.unroll[LoopN];
+        state.tmpCScales = state.ra.alloc_range(GRF::bytesToGRFs(hw, n_scales * 4));
+    }
 
     ngen::Subregister ldbStrided, ldcStrided;
     ngen::Subregister fullN;
