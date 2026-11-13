@@ -116,6 +116,11 @@ void simple_net(engine::kind engine_kind) {
                 conv_bias_md, conv_dst_md, conv_strides, conv_padding,
                 conv_padding);
     } catch (error &e) {
+        if (e.status == dnnl_data_type_not_supported)
+            throw example_allows_unimplemented {
+                    "The bf16 data type is not supported on this "
+                    "platform.\n"
+                    "Please refer to the developer guide for details."};
         if (e.status == dnnl_unimplemented)
             throw example_allows_unimplemented {
                     "No bf16 convolution implementation is available for this "

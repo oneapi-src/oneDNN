@@ -443,7 +443,9 @@ void bench(api_kind api, engine::kind ekind, dnnl_data_type_t dt,
         }
     } catch (dnnl::error &e) {
         // Catch and report unimplemented cases.
-        if (e.status == dnnl_unimplemented) {
+        if (e.status == dnnl_data_type_not_supported) {
+            std::cout << "unsupported sdpa data type" << std::endl;
+        } else if (e.status == dnnl_unimplemented) {
             std::cout << "unsupported sdpa" << std::endl;
         } else
             throw;
