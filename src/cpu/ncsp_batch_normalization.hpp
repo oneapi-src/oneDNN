@@ -52,13 +52,12 @@ struct ncsp_batch_normalization_fwd_t : public primitive_t {
             VDISPATCH_BNORM(utils::one_of(d_type, f32, bf16, f16)
                             && dst_md()->data_type == d_type,
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(
-                    platform::has_data_type_support(d_type) == status::success,
+            VDISPATCH_BNORM_SC(platform::has_data_type_support(d_type),
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(IMPLICATION(is_training(),
-                                    platform::has_training_support(d_type)
-                                            == status::success),
-                    VERBOSE_UNSUPPORTED_DT);
+            if (is_training()) {
+                VDISPATCH_BNORM_SC(platform::has_training_support(d_type),
+                        VERBOSE_UNSUPPORTED_DT);
+            }
             VDISPATCH_BNORM(check_scale_shift_data_type(),
                     VERBOSE_UNSUPPORTED_FEATURE,
                     "unsupported scale or shift data type");
@@ -150,11 +149,9 @@ struct ncsp_batch_normalization_bwd_t : public primitive_t {
                                     diff_dst_md()->data_type,
                                     diff_src_md()->data_type),
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(
-                    platform::has_data_type_support(d_type) == status::success,
+            VDISPATCH_BNORM_SC(platform::has_data_type_support(d_type),
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(
-                    platform::has_training_support(d_type) == status::success,
+            VDISPATCH_BNORM_SC(platform::has_training_support(d_type),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(check_scale_shift_data_type(),
                     VERBOSE_UNSUPPORTED_FEATURE,
