@@ -47,10 +47,12 @@ struct ref_batch_normalization_fwd_t : public primitive_t {
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(
                     d_type == dst_md()->data_type, VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(platform::has_data_type_support(d_type),
+            VDISPATCH_BNORM(
+                    platform::has_data_type_support(d_type) == status::success,
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(IMPLICATION(is_training(),
-                                    platform::has_training_support(d_type)),
+                                    platform::has_training_support(d_type)
+                                            == status::success),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(check_scale_shift_data_type(),
                     VERBOSE_UNSUPPORTED_FEATURE,
@@ -105,9 +107,11 @@ struct ref_batch_normalization_bwd_t : public primitive_t {
             VDISPATCH_BNORM(utils::everyone_is(d_type, diff_dst_md()->data_type,
                                     diff_src_md()->data_type),
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(platform::has_data_type_support(d_type),
+            VDISPATCH_BNORM(
+                    platform::has_data_type_support(d_type) == status::success,
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(platform::has_training_support(d_type),
+            VDISPATCH_BNORM(
+                    platform::has_training_support(d_type) == status::success,
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(check_scale_shift_data_type(),
                     VERBOSE_UNSUPPORTED_FEATURE,
