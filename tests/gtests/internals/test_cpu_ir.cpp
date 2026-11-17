@@ -31,7 +31,9 @@
 #include "oneapi/dnnl/dnnl.hpp"
 #include "oneapi/dnnl/dnnl_debug.h"
 
+#include "common/bfloat16.hpp"
 #include "common/c_types_map.hpp"
+#include "common/float16.hpp"
 
 #include "cpu/x64/amx_tile_configure.hpp"
 #include "cpu/x64/ir/dump.hpp"
@@ -1280,6 +1282,78 @@ ir_t build_shared_vector_dot_ir(int n) {
                 c_ptr, r * (dim_t)sizeof(float), acc[r], data_type::f32);
 
     return ir;
+}
+
+// Arguments of the narrowing-store kernel. `a` is the f32 input, `c` is the
+// 16-bit output, and `b` receives `a` again as f32.
+struct narrow_args_t {
+    const float *a;
+    float *b;
+    void *c;
+};
+
+// Validates the stores that narrow f32 to the 16-bit float `T`. A full
+// vector, a masked vector, and a scalar are each narrowed into `c`, and the
+// source is stored again as f32 after them, so a lowering that converts in
+// place would corrupt it.
+template <typename T>
+void check_narrowing_stores(data_type_t dt, cpu_isa_t isa) {
+    const int simd = isa_max_vlen(isa) / (int)sizeof(float);
+    const int tail = simd - 3;
+    const dim_t full_off = 0, tail_off = simd * (dim_t)sizeof(T),
+                scalar_off = 2 * simd * (dim_t)sizeof(T);
+
+    ir_t ir;
+
+    const vreg_t a_ptr = ir.new_gpr();
+    ir.load_param(a_ptr, offsetof(narrow_args_t, a));
+
+    const vreg_t b_ptr = ir.new_gpr();
+    ir.load_param(b_ptr, offsetof(narrow_args_t, b));
+
+    const vreg_t c_ptr = ir.new_gpr();
+    ir.load_param(c_ptr, offsetof(narrow_args_t, c));
+
+    const vreg_t mask = ir.new_mask();
+    ir.set_mask_imm(mask, tail);
+
+    const vreg_t a = ir.new_vec(data_type::f32);
+    ir.vload(a, a_ptr, 0, data_type::f32);
+    ir.vstore(c_ptr, full_off, a, dt);
+    ir.vstore_masked(c_ptr, tail_off, a, mask, dt);
+    ir.vstore_scalar(c_ptr, scalar_off, a, dt);
+    ir.vstore(b_ptr, 0, a, data_type::f32);
+
+    ir_kernel_t kernel(ir, /*vec_regs_limit=*/-1, /*gpr_regs_limit=*/-1, isa);
+    ASSERT_TRUE(kernel.run_ir_pipeline());
+
+    std::vector<float> a_buf(simd), b_buf(simd, 0.f);
+    for (int i = 0; i < simd; i++)
+        a_buf[i] = 1.f / 3.f * (float)(i + 1) - 2.5f;
+
+    const T sentinel(-1.f);
+    std::vector<T> c_buf(2 * simd + 1, sentinel);
+    narrow_args_t args {a_buf.data(), b_buf.data(), c_buf.data()};
+    kernel.run(&args);
+
+    for (int i = 0; i < simd; i++) {
+        EXPECT_EQ((float)c_buf[i], (float)T(a_buf[i])) << " at element " << i;
+        EXPECT_EQ(b_buf[i], a_buf[i]) << " at element " << i;
+    }
+    for (int i = 0; i < tail; i++)
+        EXPECT_EQ((float)c_buf[simd + i], (float)T(a_buf[i]))
+                << " at tail element " << i;
+    for (int i = tail; i < simd; i++)
+        EXPECT_EQ((float)c_buf[simd + i], (float)sentinel)
+                << " at tail element " << i;
+    EXPECT_EQ((float)c_buf[2 * simd], (float)T(a_buf[0]));
+}
+
+TEST(IntegrationTests, NarrowingStoresConvertAndKeepSource) {
+    if (!mayiuse(avx512_core_bf16))
+        GTEST_SKIP() << "narrowing stores require AVX512_CORE_BF16";
+    check_narrowing_stores<bfloat16_t>(data_type::bf16, avx512_core_bf16);
+    check_narrowing_stores<float16_t>(data_type::f16, avx512_core_bf16);
 }
 
 // Validates that register allocator decisions never change results. The same

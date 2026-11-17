@@ -277,7 +277,8 @@ void emit(backend_t &be, const ir_t &ir, const reg_alloc_result_t &alloc,
             case op_kind_t::vstore_scalar: {
                 int base = gpr_use(op.mem.base).getIdx();
                 int s = vec_use(op.s0);
-                be.vstore_scalar(base, op.mem.disp, s, op.mem_dt, dt_of(op.s0));
+                be.vstore_scalar(base, op.mem.disp, s, op.mem_dt, dt_of(op.s0),
+                        unused_regs_of(i, op.s0));
                 break;
             }
             case op_kind_t::vload_bcast: { // overwrites dst
