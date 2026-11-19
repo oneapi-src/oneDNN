@@ -50,18 +50,15 @@ namespace matmul {
 
 // Helper to create grouped memory descriptor
 //
-// Supported configurations:
+// Problem descriptors stay 2D, grouped operands are 3D with the groups in dim 0
+// and DNNL_VARIABLE_DIM_VAL (`*`) at the variable dim:
 //  variable M:
 //   --grouped=0:G:size_0+...+size_{G-1} total_MxK:GxKxN
-//   src [total_M, K] (dim 0 variable)
-//   wei is dense 3D [G, K, N]
-//   dst [total_M, N] (dim 0 variable)
+//   src {G, *, K}, wei is dense 3D [G, K, N], dst {G, *, N}
 //
 //  variable K:
 //   --grouped=1:G:size_0+...+size_{G-1} Mxtotal_K:total_KxN
-//   src [M, total_K] (dim 1 variable, col-major implicit)
-//   wei [total_K, N] (dim 0 variable, row-major)
-//   dst is dense 3D [G, M, N]
+//   src {G, M, *}, wei {G, *, N}, dst is dense 3D [G, M, N]
 static dnnl_status_t create_grouped_md(
         benchdnn_dnnl_wrapper_t<dnnl_memory_desc_t> &md, const prb_t *prb,
         data_kind_t kind, dnnl_data_type_t dt) {
@@ -72,25 +69,24 @@ static dnnl_status_t create_grouped_md(
     if (arg == DNNL_ARG_UNDEF) return dnnl_invalid_arguments;
     if (!prb->sparse_options.is_grouped(arg)) return dnnl_invalid_arguments;
 
+#if DNNL_EXPERIMENTAL_GROUPED_MEMORY
+    // Variable dim of the [rows, cols] matrix
     const int variable_dim_idx = prb->sparse_options.get_variable_dim_idx(arg);
     const int64_t group_count = prb->sparse_options.get_group_count();
 
-    dnnl_dims_t dims_2d;
     // variable M: src [m, k], wei dense, dst [m, n]
     // variable K: src [m, k], wei [k, n], dst dense
-    if (arg == DNNL_ARG_SRC) {
-        dims_2d[0] = prb->m;
-        dims_2d[1] = prb->k;
-    } else if (arg == DNNL_ARG_WEIGHTS) {
-        dims_2d[0] = prb->k;
-        dims_2d[1] = prb->n;
-    } else { // DNNL_ARG_DST
-        dims_2d[0] = prb->m;
-        dims_2d[1] = prb->n;
-    }
+    const int64_t rows = arg == DNNL_ARG_WEIGHTS ? prb->k : prb->m;
+    const int64_t cols = arg == DNNL_ARG_SRC ? prb->k : prb->n;
 
-    return dnn_mem_t::init_grouped_md(
-            md, 2, dims_2d, dt, variable_dim_idx, group_count, dnnl_s32);
+    dnnl_dims_t dims = {group_count, rows, cols};
+    dims[1 + variable_dim_idx] = DNNL_VARIABLE_DIM_VAL;
+    const int64_t total = variable_dim_idx == 0 ? rows : cols;
+
+    return dnn_mem_t::init_grouped_md(md, 3, dims, dt, total, {}, dnnl_s32);
+#else
+    return dnnl_success;
+#endif
 }
 
 dims_t get_runtime_dims(const dims_t &dims, const dims_mask_t &mask) {
@@ -181,7 +177,7 @@ dnnl_status_t create_md(benchdnn_dnnl_wrapper_t<dnnl_memory_desc_t> &md,
 
         // Special grouped matmul handling for dst
         if (prb->sparse_options.is_grouped(DNNL_ARG_DST)) {
-            // For variable M, dst is 2D grouped [total_M, N]
+            // For variable M, dst is grouped {G, *, N}
             return create_grouped_md(md, prb, DST, dt);
         } else if (prb->sparse_options.is_var_K()) {
             // For variable K, dst is dense 3D [G, M, N]
@@ -221,8 +217,8 @@ dnnl_status_t init_pd(init_pd_args_t &init_pd_args) {
                 && prb->sparse_options.is_grouped(DNNL_ARG_DST)) {
             // Bias is per group and column
             const int64_t group_count = prb->sparse_options.get_group_count();
-            const dnnl_dim_t grouped_bias_dims[2] = {group_count, prb->n};
-            DNN_SAFE_STATUS(dnn_mem_t::init_md(bia_d, 2, grouped_bias_dims,
+            const dnnl_dim_t grouped_bias_dims[3] = {group_count, 1, prb->n};
+            DNN_SAFE_STATUS(dnn_mem_t::init_md(bia_d, 3, grouped_bias_dims,
                     force_f32_dt ? dnnl_f32 : prb->bia_dt, tag::abx));
         } else {
             DNN_SAFE_STATUS(dnn_mem_t::init_md(bia_d, prb->ndims,
@@ -232,9 +228,8 @@ dnnl_status_t init_pd(init_pd_args_t &init_pd_args) {
     }
 
     attr_args_t attr_args;
-    DNN_SAFE_STATUS(attr_args.prepare_post_ops_mds(prb->attr, prb->ndims,
-            prb->dst_dims.data(), dnnl_undefined_primitive,
-            &prb->sparse_options));
+    DNN_SAFE_STATUS(attr_args.prepare_post_ops_mds(
+            prb->attr, prb->ndims, prb->dst_dims.data()));
 
     const auto overload_quant_mask = [&](policy_t policy, int arg) {
         // Overload PER_OC/PER_OCIC mask definition for batched cases.
@@ -793,6 +788,16 @@ void prb_t::skip_invalid(res_t *res) const {
             res->reason = reason_t::invalid;
             return;
         }
+    }
+
+    // Grouped binary post-op operands are not created by benchdnn yet
+    if (prb->sparse_options.is_grouped(DNNL_ARG_SRC)
+            && prb->attr.post_ops.binary_index() != -1) {
+        BENCHDNN_PRINT(2, "[SKIP][%s:%d]: %s\n", __FILE__, __LINE__,
+                "Binary post-ops with grouped memory are not supported yet.");
+        res->state = SKIPPED;
+        res->reason = reason_t::skip_not_supported;
+        return;
     }
 }
 

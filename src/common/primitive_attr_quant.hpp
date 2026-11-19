@@ -133,11 +133,37 @@ struct quant_entry_t {
         int ndims = base_md.ndims;
         utils::copy_dims_with_mask(quant_dims, in_dims, ndims, mask_,
                 /* fill_with_ones = */ true);
+
+        // Transformation for a grouped tensor (e.g., {G, *, K}) with a mask
+        // over the variable dim: quantization buffer is laid out like data
+        // (concatenated over groups), so the variable dim becomes `total` and
+        // the group dim becomes 1 with 0 stride, so that the group index of an
+        // element is ignored
+        bool fuse_groups = false;
+#if DNNL_EXPERIMENTAL_GROUPED_MEMORY
+        const auto &sparse_desc = base_md.format_desc.sparse_desc;
+        if (base_md.format_kind == format_kind::sparse
+                && sparse_desc.encoding == sparse_encoding::grouped) {
+            const int var_dim = grouped_variable_dim(ndims, in_dims);
+            fuse_groups = mask_ & (1 << var_dim);
+            if (fuse_groups) {
+                quant_dims[0] = 1;
+                quant_dims[var_dim]
+                        = grouped_total(sparse_desc, ndims, in_dims);
+            }
+        }
+#endif
         if (!has_default_groups()) {
             quant_dims[ndims - 2] /= get_group(0);
             quant_dims[ndims - 1] /= get_group(1);
         }
 
+        if (fuse_groups) {
+            const dims_t strides = {0, quant_dims[ndims - 1], 1};
+            CHECK(memory_desc_init_by_strides(
+                    out_md, ndims, quant_dims, data_type_, strides));
+            return status::success;
+        }
         CHECK(memory_desc_init_by_tag(
                 out_md, ndims, quant_dims, data_type_, get_abx_tag(ndims)));
         return status::success;
