@@ -1,4 +1,4 @@
-# static_sbzp wei decompression, grouped GEMM (2Dx3D): variable M, weights 3D
+# static_sbzp wei decompression, grouped GEMM with variable M, weights 3D
 # [G, K, N], w = q * scale - zp with floating-point zero-points
 
 # Weights data types and layouts (microkernel loads)
