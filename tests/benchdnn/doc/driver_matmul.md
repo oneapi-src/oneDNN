@@ -55,12 +55,14 @@ where *matmul-knobs* are:
             destination is `[G,total_M,N]`. When `K` is variable, the source is
             `[G,M,total_K]`, weights are `[G,total_K,N]`, and the destination
             is dense `[G,M,N]`.
-            Grouped tensors have a fixed layout with the variable dimension
-            outermost: row-major source and destination when `M` is variable,
-            column-major source and row-major weights when `K` is variable.
-            `--stag`, `--wtag`, `--dtag` and `--strides` apply only to the
-            dense tensor: the weights when `M` is variable and the destination
-            when `K` is variable.
+            By default, grouped tensors have the variable dimension outermost:
+            row-major source and destination when `M` is variable, column-major
+            source and row-major weights when `K` is variable. For grouped
+            tensors, `--stag`, `--wtag`, and `--dtag` set to `abc` (`ab`,
+            `abx`) make the last dim contiguous and `acb` (`ba`, `aby`) the
+            middle one, `any` gives the default layout. `--strides` applies
+            only to the dense tensor: the weights when `M` is variable and the
+            destination when `K` is variable.
             Multiple configs can be comma-separated to iterate over them; they
             must have the same `NUM_GROUPS`.
             Masks of `--attr-scales` and `--attr-zero-points` are over the 3D
