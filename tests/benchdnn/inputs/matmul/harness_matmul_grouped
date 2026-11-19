@@ -2,7 +2,7 @@
 # harness_grouped_matmul_generated_ci doesn't generate yet (it replaced
 # Section A = variable M and Section B = variable K):
 # Section C = variable K scaled (fp8 with K-grouped scales)
-# Section D = layouts of grouped operands
+# Section D = layouts of grouped operands and row-wise variable K scales
 #
 # Grouped operands are 3D with the groups in dim 0, so masks are over src
 # {G, M, K} and wei {G, K, N} in both variants
@@ -63,7 +63,7 @@
 --grouped=1:3:0+32+0
 3x16x32:3x32x16
 
-# --- Section D: layouts of grouped operands ---------------------------------
+# --- Section D: layouts of grouped operands and row-wise variable K scales --
 # `--stag`, `--wtag`, and `--dtag` set to `abc` or `acb` pick the contiguous
 # dim of a grouped operand. K-major src (abc) and wei (acb) is the layout of
 # PyTorch _scaled_grouped_mm with 2D x 2D inputs
@@ -92,6 +92,17 @@
 --attr-scales=src:7:f32:1x128+wei:7:f32:128x1
 --grouped=1:3:128+0+256
 3x24x384:3x384x40
+
+# Variable K FP8 row-wise: src per group and row [G, M], wei per group and
+# column [G, N], also next to K-grouped wei scales
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16,f8_e5m2:f8_e5m2:bf16
+--stag=any,abc --wtag=any,acb
+--attr-scales=src:3+wei:5,src:3,wei:5,src:3+wei:7:f32:32x1
+--grouped=1:4:balanced
+4x16x96:4x96x24
+--grouped=1:3:0+32+64
+3x16x96:3x96x24
 
 # Variable M: column-major src and dst
 --reset
