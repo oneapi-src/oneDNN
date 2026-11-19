@@ -336,11 +336,10 @@ status_t grouped_matmul_attr_check(
                 VCHECK_MATMUL_UNIMPL(src1_d.strides()[src1_d.ndims() - 1] == 1,
                         VERBOSE_UNSUPPORTED_TENSOR_LAYOUT, "binary post-op");
             } else {
-                // Validate dense binary post-op descriptor:
-                // only per-group [G, 1, 1] (e.g., NVFP4) is allowed
-                VCHECK_MATMUL_UNIMPL(src1_d.dims()[0] == G
-                                && src1_d.dims()[src1_d.ndims() - 2] == 1
-                                && bin_N == 1,
+                // Validate dense binary post-op descriptor: constant
+                // along the variable dim, e.g., [G, 1, 1] (NVFP4) or [1, 1, N]
+                VCHECK_MATMUL_UNIMPL(utils::one_of(src1_d.dims()[0], 1, G)
+                                && src1_d.dims()[src1_d.ndims() - 2] == 1,
                         VERBOSE_INCONSISTENT_MDS, "binary post-op", "dst");
                 VCHECK_MATMUL_UNIMPL(src1_d.format_any() || src1_d.is_plain(),
                         VERBOSE_UNSUPPORTED_TENSOR_LAYOUT, "binary post-op");
