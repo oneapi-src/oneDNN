@@ -89,7 +89,7 @@
 --attr-scales=wei:7:f16:64x1:sbzp
 --attr-zero-points=wei:7:f16:64x1:sbzp
 --attr-fpmath=f16:true
---attr-post-ops=relu+mul:f16:3:grouped
+--attr-post-ops=relu+mul:f16:7:grouped
 --grouped=0:8:balanced
 256x512:8x512x256
 
