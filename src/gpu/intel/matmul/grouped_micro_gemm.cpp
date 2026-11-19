@@ -463,6 +463,12 @@ status_t grouped_micro_gemm_t::pd_t::init_m_axis(const impl::engine_t *engine) {
     // Weights should be dense
     VDISPATCH_MATMUL(!wei_d.is_sparse_desc(), VERBOSE_UNSUPPORTED_SPARSE_CFG);
 
+    // src and dst are row-major
+    VDISPATCH_MATMUL(src_d.strides()[ndims() - 1] == 1,
+            VERBOSE_UNSUPPORTED_TAG_S, "src");
+    VDISPATCH_MATMUL(dst_d.strides()[ndims() - 1] == 1,
+            VERBOSE_UNSUPPORTED_TAG_S, "dst");
+
     VDISPATCH_MATMUL_SC(attr_.post_ops_.set_default_formats(dst_md(0)),
             VERBOSE_UNSUPPORTED_POSTOP);
 

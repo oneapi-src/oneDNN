@@ -119,13 +119,6 @@ status_t grouped_matmul_desc_init(matmul_desc_t *matmul_desc,
     const memory_desc_wrapper &variant_d = is_var_M ? dst_d : wei_d;
     const char *variant_name = is_var_M ? "dst" : "weights";
 
-    // Only the default layout, with the variable dim outermost, is supported
-    VCHECK_MATMUL_UNIMPL(src_d.strides()[3 - src_d.grouped_variable_dim()] == 1,
-            VERBOSE_UNSUPPORTED_TENSOR_LAYOUT, "src");
-    VCHECK_MATMUL_UNIMPL(
-            variant_d.strides()[3 - variant_d.grouped_variable_dim()] == 1,
-            VERBOSE_UNSUPPORTED_TENSOR_LAYOUT, variant_name);
-
     VCHECK_MATMUL(src_d.grouped_total() == variant_d.grouped_total(),
             VERBOSE_INCONSISTENT_DIM, "src", src_d.grouped_variable_dim(),
             variant_name, variant_d.grouped_variable_dim());
