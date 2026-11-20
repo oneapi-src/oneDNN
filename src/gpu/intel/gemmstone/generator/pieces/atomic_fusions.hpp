@@ -45,6 +45,7 @@ inline void setCCachingW(GEMMStrategy &strategy, GEMMState &state, ngen::CacheSe
 {
     strategy.C.atomic = strategy.CO.atomic = state.Cext_strategy.atomic = atomic;
     strategy.C.cachingW = caching;
+    strategy.CO.cachingW = caching;
     state.Cext_strategy.cachingW = cachingExt;
     state.C_layout.addressingStrategy().cachingW = caching;
     for (auto *l: {&state.C_layoutExt, &state.C_layoutExtUnmasked, &state.C_layoutExtNonatomicUnmasked})
