@@ -540,6 +540,8 @@ private:
     void apply_src_scales_per_k(int bd_block, int ld_block2,
             bool dq2ps_required, bool &dq2ps_cvt_done);
     void apply_scales(int bd_block, int ld_block2, bool is_ld_tail);
+    void apply_scales_and_bias(int bd_block, int ld_block2, bool is_ld_tail,
+            bool dq2ps_required, bool &dq2ps_cvt_done);
     void apply_post_ops(int bd_block, int ld_block2, dim_t ldb_and_bdb_offset,
             bool is_ld_tail, bool is_bdb_tail);
     void gemv_apply_bias(int bd_block, bool is_bdb_tail);
@@ -1976,6 +1978,53 @@ void jit_brgemm_kernel_t<Wmm>::apply_scales(
     }
 }
 
+// Applies the src and wei scales and the bias as acc * s + b with one FMA,
+// where s is the product of the scales.
+template <typename Wmm>
+void jit_brgemm_kernel_t<Wmm>::apply_scales_and_bias(int bd_block,
+        int ld_block2, bool is_ld_tail, bool dq2ps_required,
+        bool &dq2ps_cvt_done) {
+    assert(isa_has_masks(brg.isa_impl) && !brg.is_gemv);
+    const auto k_mask = is_ld_tail ? ld_tail_mask : ld_full_mask;
+    const Vmm vmm_scales = vmm_tmp(0);
+    const Vmm vmm_bias = vmm_tmp(1);
+
+    if (brg.with_wei_scales) reg_aux_wei_scales.restore();
+    for (int ld = 0; ld < ld_block2; ld++) {
+        const bool is_tail = is_ld_tail && ld + 1 == ld_block2;
+
+        // The bias and src scales pointers may share a register,
+        // so each of them is restored right before its use.
+        if (brg.with_bias) {
+            reg_aux_bias.restore();
+            cvt2ps(brg.dt_bias, vmm_bias, ptr[reg_aux_bias + bias_offset(ld)],
+                    is_tail, false, k_mask,
+                    is_tail ? brg.ldb_tail : brg.ld_block);
+        }
+
+        if (brg.with_src_scales) reg_src_scales.restore();
+        if (brg.with_wei_scales) {
+            load_scales_to_vmm(brg.dt_wei_scales, vmm_scales,
+                    ptr[reg_aux_wei_scales + wei_scales_offset(ld)], is_tail,
+                    brg.is_single_wei_scale);
+            if (brg.with_src_scales)
+                vmulps(vmm_scales, vmm_scales, ptr_b[reg_src_scales]);
+        } else {
+            vbroadcastss(vmm_scales, ptr[reg_src_scales]);
+        }
+
+        for (int bd = 0; bd < bd_block; bd++) {
+            auto vmm = accm(ld_block2, bd, ld);
+            if (dq2ps_required && !dq2ps_cvt_done) uni_vcvtdq2ps(vmm, vmm);
+            if (brg.with_bias)
+                vfmadd213ps(vmm, vmm_scales, vmm_bias);
+            else
+                vmulps(vmm, vmm, vmm_scales);
+        }
+    }
+    dq2ps_cvt_done = true;
+}
+
 template <typename Wmm>
 void jit_brgemm_kernel_t<Wmm>::store_accumulators_apply_post_ops(int bd_block,
         int ld_block2, dim_t ldb_and_bdb_offset, bool is_ld_tail,
@@ -2000,7 +2049,16 @@ void jit_brgemm_kernel_t<Wmm>::store_accumulators_apply_post_ops(int bd_block,
     // done in brgemm_post_ops kernel?
     bool dq2ps_cvt_done = brg.has_per_call_acc();
 
-    if (brg.with_src_scales && !brg.is_per_k_src_scales) {
+    // On AVX-512 the scales and the bias are applied together, see
+    // apply_scales_and_bias(). GEMV, per-K scales, the weights scale adjust
+    // and non-f32 src scales keep the separate steps below.
+    const bool fold_scales = isa_has_masks(brg.isa_impl) && !brg.is_gemv
+            && (brg.with_src_scales || brg.with_wei_scales)
+            && !brg.has_per_k_scales() && !brg.with_weights_scale_adjust
+            && IMPLICATION(
+                    brg.with_src_scales, brg.dt_src_scales == data_type::f32);
+
+    if (brg.with_src_scales && !brg.is_per_k_src_scales && !fold_scales) {
         reg_src_scales.restoreTo(reg_aux_src_scales);
         auto vmm_src_scales = vmm_tmp(0);
         if (!has_ptr_b_support)
@@ -2022,7 +2080,7 @@ void jit_brgemm_kernel_t<Wmm>::store_accumulators_apply_post_ops(int bd_block,
         dq2ps_cvt_done = true;
     }
 
-    if (brg.with_wei_scales && !brg.is_per_k_wei_scales) {
+    if (brg.with_wei_scales && !brg.is_per_k_wei_scales && !fold_scales) {
         if (!brg.is_gemv) {
             apply_wei_scales(bd_block, ld_block2, is_ld_tail, dq2ps_required,
                     dq2ps_cvt_done);
@@ -2055,7 +2113,10 @@ void jit_brgemm_kernel_t<Wmm>::store_accumulators_apply_post_ops(int bd_block,
             = brg.is_fp8_via_convert() || brg.is_fp8_post_ops_emu();
     if (save_fp8_aux) reg64_fp8_aux.save();
 
-    if (!brg.is_gemv) {
+    if (fold_scales) {
+        apply_scales_and_bias(bd_block, ld_block2, is_ld_tail, dq2ps_required,
+                dq2ps_cvt_done);
+    } else if (!brg.is_gemv) {
         reg_aux_bias.restore();
 
         for (int ld = 0; ld < ld_block2; ld++) {

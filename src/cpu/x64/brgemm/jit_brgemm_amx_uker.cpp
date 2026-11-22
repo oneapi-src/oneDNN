@@ -2033,17 +2033,22 @@ void jit_brgemm_amx_uker_t::process_output_range(
             = brg.with_wei_scales && !brg.is_per_k_wei_scales;
     const bool apply_scales_in_postops
             = src_scales_in_postops || wei_scales_in_postops;
+    // The scales and the bias are applied with one FMA.
+    const bool fma_scales_bias = apply_scales_in_postops && brg.with_bias;
     if (apply_scales_in_postops) {
         for (auto bd = bd_start; bd < bd_finish; bd++) {
             if (!is_out_bd(bi.bdi, bdb, bd)) continue;
 
             auto zmm = accm(bd);
             const Xbyak::Zmm scaled_zmm = vmm_mask(zmm, true, false, k_mask);
-            vmulps(scaled_zmm, scaled_zmm, zmm_scales(ldb));
+            if (fma_scales_bias)
+                vfmadd213ps(scaled_zmm, zmm_scales(ldb), zmm_bias(ldb));
+            else
+                vmulps(scaled_zmm, scaled_zmm, zmm_scales(ldb));
         }
     }
 
-    if (brg.with_bias) {
+    if (brg.with_bias && !fma_scales_bias) {
         for (auto bd = bd_start; bd < bd_finish; bd++) {
             if (!is_out_bd(bi.bdi, bdb, bd)) continue;
 
