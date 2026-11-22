@@ -351,9 +351,17 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
 
     // See is_fold_scales().
     const bool fold_scales = is_fold_scales(brg);
+    const bool fold_dst_scales = is_fold_dst_scales(brg);
     if (fold_scales) {
         const Vmm vmm_scales = vmm_tmp(0);
         const Vmm vmm_bias = vmm_tmp(1);
+        const Vmm vmm_dst_scales = vmm_tmp(2);
+        // The dst and wei scales pointers may share a register, so the dst
+        // scale is loaded first.
+        if (fold_dst_scales) {
+            reg_aux_dst_scales.restore();
+            vbroadcastss(vmm_dst_scales, ptr[reg_aux_dst_scales]);
+        }
         if (brg.with_bias) {
             reg_aux_bias.restoreTo(reg_aux_bias_fma);
             lea(reg_aux_bias_fma,
@@ -391,6 +399,10 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
                 cvt2ps(brg.dt_bias, vmm_bias,
                         ptr[reg_aux_bias_fma + bias_offset(n, v_i)], mask_flag,
                         false);
+            if (fold_dst_scales) {
+                vmulps(vmm_scales, vmm_scales, vmm_dst_scales);
+                if (brg.with_bias) vmulps(vmm_bias, vmm_bias, vmm_dst_scales);
+            }
 
             for (int m = 0; m < m_blocks; m++) {
                 const Vmm vmm = accm(m_blocks, n_blocks, m, n, v_i);
@@ -500,7 +512,7 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
 
     if (postops_injector_) apply_post_ops(m_blocks, n_blocks, has_n_tail);
 
-    if (brg.with_dst_scales) {
+    if (brg.with_dst_scales && !fold_dst_scales) {
         reg_aux_dst_scales.restore();
         auto vmm_dst_scales = vmm_tmp(0);
         if (!has_ptr_b_support)

@@ -56,6 +56,10 @@ struct jit_brdgmm_kernel_t : public brgemm_kernel_t {
         return isa_has_masks(brg.isa_impl)
                 && (brg.with_src_scales || brg.with_wei_scales);
     }
+    // See brgemm_desc_t::can_fold_dst_scales().
+    static bool is_fold_dst_scales(const brgemm_desc_t &brg) {
+        return is_fold_scales(brg) && brg.can_fold_dst_scales();
+    }
 
     struct vmm_allocator_helper_t {
         vmm_allocator_helper_t(const brgemm_desc_t &brg)
@@ -76,6 +80,7 @@ struct jit_brdgmm_kernel_t : public brgemm_kernel_t {
             if (brg.with_sum || brg.with_wei_scales
                     || (is_fold_scales(brg) && brg.with_bias))
                 vmm_tmp_count_ = 2;
+            if (is_fold_dst_scales(brg)) vmm_tmp_count_ = 3;
 
             // assign aux vmms
             if (is_fast_vnni_int8(brg)) idx_vmm_permute_ = aux_vmm_count_++;

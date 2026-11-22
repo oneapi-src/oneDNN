@@ -541,7 +541,7 @@ private:
             bool dq2ps_required, bool &dq2ps_cvt_done);
     void apply_scales(int bd_block, int ld_block2, bool is_ld_tail);
     void apply_scales_and_bias(int bd_block, int ld_block2, bool is_ld_tail,
-            bool dq2ps_required, bool &dq2ps_cvt_done);
+            bool fold_dst_scales, bool dq2ps_required, bool &dq2ps_cvt_done);
     void apply_post_ops(int bd_block, int ld_block2, dim_t ldb_and_bdb_offset,
             bool is_ld_tail, bool is_bdb_tail);
     void gemv_apply_bias(int bd_block, bool is_bdb_tail);
@@ -1979,11 +1979,12 @@ void jit_brgemm_kernel_t<Wmm>::apply_scales(
 }
 
 // Applies the src and wei scales and the bias as acc * s + b with one FMA,
-// where s is the product of the scales.
+// where s is the product of the scales. With `fold_dst_scales` the dst scale
+// is folded into s and b, see brgemm_desc_t::can_fold_dst_scales().
 template <typename Wmm>
 void jit_brgemm_kernel_t<Wmm>::apply_scales_and_bias(int bd_block,
-        int ld_block2, bool is_ld_tail, bool dq2ps_required,
-        bool &dq2ps_cvt_done) {
+        int ld_block2, bool is_ld_tail, bool fold_dst_scales,
+        bool dq2ps_required, bool &dq2ps_cvt_done) {
     assert(isa_has_masks(brg.isa_impl) && !brg.is_gemv);
     const auto k_mask = is_ld_tail ? ld_tail_mask : ld_full_mask;
     const Vmm vmm_scales = vmm_tmp(0);
@@ -1993,7 +1994,7 @@ void jit_brgemm_kernel_t<Wmm>::apply_scales_and_bias(int bd_block,
     for (int ld = 0; ld < ld_block2; ld++) {
         const bool is_tail = is_ld_tail && ld + 1 == ld_block2;
 
-        // The bias and src scales pointers may share a register,
+        // The bias, src scales and dst scales pointers may share a register,
         // so each of them is restored right before its use.
         if (brg.with_bias) {
             reg_aux_bias.restore();
@@ -2011,6 +2012,13 @@ void jit_brgemm_kernel_t<Wmm>::apply_scales_and_bias(int bd_block,
                 vmulps(vmm_scales, vmm_scales, ptr_b[reg_src_scales]);
         } else {
             vbroadcastss(vmm_scales, ptr[reg_src_scales]);
+        }
+
+        if (fold_dst_scales) {
+            reg_dst_scales.restore();
+            vmulps(vmm_scales, vmm_scales, ptr_b[reg_dst_scales]);
+            if (brg.with_bias)
+                vmulps(vmm_bias, vmm_bias, ptr_b[reg_dst_scales]);
         }
 
         for (int bd = 0; bd < bd_block; bd++) {
@@ -2057,6 +2065,8 @@ void jit_brgemm_kernel_t<Wmm>::store_accumulators_apply_post_ops(int bd_block,
             && !brg.has_per_k_scales() && !brg.with_weights_scale_adjust
             && IMPLICATION(
                     brg.with_src_scales, brg.dt_src_scales == data_type::f32);
+    // See brgemm_desc_t::can_fold_dst_scales().
+    const bool fold_dst_scales = fold_scales && brg.can_fold_dst_scales();
 
     if (brg.with_src_scales && !brg.is_per_k_src_scales && !fold_scales) {
         reg_src_scales.restoreTo(reg_aux_src_scales);
@@ -2114,8 +2124,8 @@ void jit_brgemm_kernel_t<Wmm>::store_accumulators_apply_post_ops(int bd_block,
     if (save_fp8_aux) reg64_fp8_aux.save();
 
     if (fold_scales) {
-        apply_scales_and_bias(bd_block, ld_block2, is_ld_tail, dq2ps_required,
-                dq2ps_cvt_done);
+        apply_scales_and_bias(bd_block, ld_block2, is_ld_tail, fold_dst_scales,
+                dq2ps_required, dq2ps_cvt_done);
     } else if (!brg.is_gemv) {
         reg_aux_bias.restore();
 
@@ -2142,7 +2152,7 @@ void jit_brgemm_kernel_t<Wmm>::store_accumulators_apply_post_ops(int bd_block,
 
     if (save_fp8_aux) reg64_fp8_aux.restore();
 
-    if (brg.with_dst_scales) {
+    if (brg.with_dst_scales && !fold_dst_scales) {
         reg_dst_scales.restore();
         auto vmm_dst_scales = vmm_tmp(0);
         vbroadcastss(vmm_dst_scales, ptr[reg_dst_scales]);

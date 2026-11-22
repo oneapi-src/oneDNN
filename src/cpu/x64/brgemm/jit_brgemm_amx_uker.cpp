@@ -525,6 +525,24 @@ private:
         return Xbyak::Zmm(20 + i);
     }
 
+    // When K-scales (wei) are used, they are applied per K-block. Only the
+    // remaining scales (non-K) are applied in postops.
+    // For per-K wei + common src, the common src scalar is folded into the
+    // per-K wei load in `prepare_post_ops_registers`, so it is applied per
+    // K-block as well.
+    bool scales_in_postops() const {
+        const bool src_scales_in_postops = brg.with_src_scales
+                && !brg.is_per_k_src_scales && !brg.is_per_k_wei_scales;
+        const bool wei_scales_in_postops
+                = brg.with_wei_scales && !brg.is_per_k_wei_scales;
+        return src_scales_in_postops || wei_scales_in_postops;
+    }
+
+    // See brgemm_desc_t::can_fold_dst_scales().
+    bool fold_dst_scales() const {
+        return scales_in_postops() && brg.can_fold_dst_scales();
+    }
+
     // ACE rd steps = ZMM count used per A/B block in the micro-kernel.
     // This is the number of rd steps for each block.
     int ace_rd_steps(int rd_block) const noexcept {
@@ -1688,6 +1706,17 @@ void jit_brgemm_amx_uker_t::prepare_post_ops_registers(brgemm_iteration_t &bi) {
             }
         }
     }
+
+    if (fold_dst_scales()) {
+        reg_dst_scales.restore();
+        const auto zmm_dst_scales = zmm_tmp_1();
+        vbroadcastss(zmm_dst_scales, ptr[reg_dst_scales]);
+        for (int ldb = 0; ldb < ldi->block2(); ldb++) {
+            vmulps(zmm_scales(ldb), zmm_scales(ldb), zmm_dst_scales);
+            if (brg.with_bias)
+                vmulps(zmm_bias(ldb), zmm_bias(ldb), zmm_dst_scales);
+        }
+    }
 }
 
 void jit_brgemm_amx_uker_t::uni_prefetch(
@@ -2022,17 +2051,7 @@ void jit_brgemm_amx_uker_t::process_output_range(
         }
     }
 
-    // When K-scales (wei) are used, they were already applied
-    // per K-block above. Only apply the remaining scales (non-K) in postops.
-    // For per-K wei + common src, the common src scalar was folded into the
-    // per-K wei load in `prepare_post_ops_registers` so it has already been
-    // applied per K-block; skip the postop apply to avoid double-multiply.
-    const bool src_scales_in_postops = brg.with_src_scales
-            && !brg.is_per_k_src_scales && !brg.is_per_k_wei_scales;
-    const bool wei_scales_in_postops
-            = brg.with_wei_scales && !brg.is_per_k_wei_scales;
-    const bool apply_scales_in_postops
-            = src_scales_in_postops || wei_scales_in_postops;
+    const bool apply_scales_in_postops = scales_in_postops();
     // The scales and the bias are applied with one FMA.
     const bool fma_scales_bias = apply_scales_in_postops && brg.with_bias;
     if (apply_scales_in_postops) {
@@ -2061,7 +2080,7 @@ void jit_brgemm_amx_uker_t::process_output_range(
         apply_post_ops_to_range(bi, bd_start, bd_finish, bdb, ldb);
     }
 
-    if (brg.with_dst_scales) {
+    if (brg.with_dst_scales && !fold_dst_scales()) {
         reg_dst_scales.restore();
         auto zmm_dst_scales = zmm_tmp_1();
         vbroadcastss(zmm_dst_scales, ptr[reg_dst_scales]);
