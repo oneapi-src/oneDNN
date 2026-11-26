@@ -4,4 +4,4 @@
 --batch=harness_matmul_grouped_decompression_sbzp
 
 # Explicit group sizes without the max group size hint
---reset --grouped=0:4:3+5+2+6 16x32:4x32x24
+--reset --grouped=0:4:3+5+2+6 4x16x32:4x32x24

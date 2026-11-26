@@ -10,14 +10,14 @@
 # ── DeepSeek-V3 gate/up projection: K=7168, N=2048 ─────────────────────────
 # decode  (B=1 token)
 --grouped=0:256:decode
-8x7168:256x7168x2048nDeepSeek-v3-gate/up-proj-decode-gs128
+256x8x7168:256x7168x2048nDeepSeek-v3-gate/up-proj-decode-gs128
 # prefill (B=256 tokens)
 --grouped=0:256:balanced
-2048x7168:256x7168x2048nDeepSeek-v3-gate/up-proj-prefill-gs128
+256x2048x7168:256x7168x2048nDeepSeek-v3-gate/up-proj-prefill-gs128
 
 # ── DeepSeek-V3 down projection: K=2048, N=7168 ─────────────────────────────
 --grouped=0:256:decode
-8x2048:256x2048x7168nDeepSeek-v3-down-proj-decode-gs128
+256x8x2048:256x2048x7168nDeepSeek-v3-down-proj-decode-gs128
 --grouped=0:256:balanced
-2048x2048:256x2048x7168nDeepSeek-v3-down-proj-prefill-gs128
+256x2048x2048:256x2048x7168nDeepSeek-v3-down-proj-prefill-gs128
 

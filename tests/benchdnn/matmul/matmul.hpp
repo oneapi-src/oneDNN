@@ -98,7 +98,18 @@ struct prb_t : public prb_vdims_t, public base_prb_t {
         , bia_mask(bia_mask)
         , rt_dims_masks(rt_dims_masks)
         , sparse_options(sparse_options)
-        , gpu_kernel(gpu_kernel) {
+        , gpu_kernel(gpu_kernel)
+        , user_vdims(prb_vdims) {
+
+        // Drop the groups from 3D grouped shapes: the problem is src [M, K]
+        // and wei [G, K, N] (variable M) or [K, N] (variable K)
+        if (this->sparse_options.is_grouped(DNNL_ARG_SRC)) {
+            auto vdims_2d = vdims;
+            vdims_2d[0].erase(vdims_2d[0].begin());
+            if (this->sparse_options.is_var_K())
+                vdims_2d[1].erase(vdims_2d[1].begin());
+            static_cast<prb_vdims_t &>(*this) = prb_vdims_t(vdims_2d, name);
+        }
 
         // Broadcast data types if needed
         broadcast_vector(this->dt, dt[0], 3);
@@ -139,6 +150,8 @@ struct prb_t : public prb_vdims_t, public base_prb_t {
     std::vector<dims_mask_t> rt_dims_masks;
     sparse_options_t sparse_options;
     std::string gpu_kernel;
+    // Shapes as given, grouped ones keep the groups
+    prb_vdims_t user_vdims;
     double ops;
 
     const dims_t &src_dims() const { return vdims[0]; }
@@ -238,9 +251,7 @@ struct perf_report_t : public base_perf_report_t {
         , wtag_(normalize_tag(p_->wtag, p_->ndims))
         , dtag_(normalize_tag(p_->dtag, p_->ndims)) {}
 
-    void dump_desc(std::ostream &s) const override {
-        s << static_cast<const prb_vdims_t &>(*p_);
-    }
+    void dump_desc(std::ostream &s) const override { s << p_->user_vdims; }
 
     double ops() const override { return p_->ops; }
     const attr_t *attr() const override { return &p_->attr; }

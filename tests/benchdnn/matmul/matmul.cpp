@@ -50,14 +50,14 @@ namespace matmul {
 
 // Helper to create grouped memory descriptor
 //
-// Problem descriptors stay 2D, grouped operands are 3D with the groups in dim 0
-// and DNNL_VARIABLE_DIM_VAL (`*`) at the variable dim:
+// Problems are 2D without the groups (see prb_t), grouped operands are 3D with
+// the groups in dim 0 and DNNL_VARIABLE_DIM_VAL (`*`) at the variable dim:
 //  variable M:
-//   --grouped=0:G:size_0+...+size_{G-1} total_MxK:GxKxN
+//   --grouped=0:G:size_0+...+size_{G-1} Gxtotal_MxK:GxKxN
 //   src {G, *, K}, wei is dense 3D [G, K, N], dst {G, *, N}
 //
 //  variable K:
-//   --grouped=1:G:size_0+...+size_{G-1} Mxtotal_K:total_KxN
+//   --grouped=1:G:size_0+...+size_{G-1} GxMxtotal_K:Gxtotal_KxN
 //   src {G, M, *}, wei {G, *, N}, dst is dense 3D [G, M, N]
 static dnnl_status_t create_grouped_md(
         benchdnn_dnnl_wrapper_t<dnnl_memory_desc_t> &md, const prb_t *prb,
