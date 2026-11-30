@@ -28,7 +28,10 @@ where *matmul-knobs* are:
             broadcasted. 0-bit means broadcast, 1-bit means full dimension.
             Note: for grouped matmul (`--grouped`) with variable `M` the bias
             shape is always `[G, 1, N]`, i.e. one value per output column per
-            expert, and `bia_mask` is ignored; variable `K` takes no bias.
+            expert, which is `bia_mask=5` over the destination `{G, M, N}`.
+            The default mask gives the same bias. Other masks are rejected
+            unless they differ from `5` only in dimensions of size 1.
+            Variable `K` takes no bias.
  - `--runtime_dims_masks=[INT][:INT]` -- a bit-mask with values for `src` and
             `weights` that indicates whether a dimension is
             `DNNL_RUNTIME_DIM_VAL` (indicated as 1-bit in the corresponding

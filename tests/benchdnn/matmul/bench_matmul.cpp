@@ -196,7 +196,7 @@ int verify_input(const settings_t &s, const settings_t &def) {
 //    dense [G, K, N], dst is [G, total_M, N],
 //  - variable K with DIM_IDX=1: src is [G, M, total_K] (col-major), wei is
 //    [G, total_K, N] (row-major), dst is dense [G, M, N]
-int verify_grouped_input(const settings_t &s) {
+int verify_grouped_input(const settings_t &s, const settings_t &def) {
     if (!s.sparse_options[0].is_grouped(DNNL_ARG_SRC)) return OK;
 
     const int variable_dim_idx
@@ -242,6 +242,23 @@ int verify_grouped_input(const settings_t &s) {
         SAFE_V(FAIL);
     }
 
+    // Variable M bias is [G, 1, N], mask 5 over dst {G, M, N}. As for regular
+    // matmul, mask bits of size-1 dims don't matter
+    const int non_unit_dims = (src_dims[0] > 1) | ((src_dims[1] > 1) << 1)
+            | ((wei_dims[2] > 1) << 2);
+    for_(const auto &i_bia_dt : s.bia_dt)
+    for (const auto &i_bia_mask : s.bia_mask) {
+        if (variable_dim_idx == 0 && i_bia_dt != dnnl_data_type_undef
+                && i_bia_mask != def.bia_mask[0]
+                && (i_bia_mask & non_unit_dims) != (5 & non_unit_dims)) {
+            BENCHDNN_PRINT(0,
+                    "ERROR: grouped bias is [G, 1, N], --bia_mask=%d gives "
+                    "another shape, use 5 or the default\n",
+                    i_bia_mask);
+            SAFE_V(FAIL);
+        }
+    }
+
     // Deferred profiles build their sizes later in the prb_t ctor, so explicit
     // checks below don't apply
     if (s.sparse_options[0].has_deferred_profile()) return OK;
@@ -276,8 +293,9 @@ static const std::string help_bia_mask
           "which bias dimensions coincide with C matrix dimensions, when `1` "
           "is on a correspondent dimension.\n    Note: for grouped matmul "
           "(--grouped) with variable M the bias shape is always `[G, 1, N]` "
-          "(one value per column per expert) and `bia_mask` is ignored; "
-          "variable K takes no bias.\n";
+          "(one value per column per expert), given by `bia_mask=5` or the "
+          "default mask; bits of size-1 dims don't matter. Variable K takes "
+          "no bias.\n";
 
 static const std::string help_runtime_dims_masks
         = "UINT:UINT    (Default: `0:0`)\n    Specifies a bit-mask for "
@@ -366,7 +384,7 @@ int bench(int argc, char **argv) {
             parse_prb_vdims(s.prb_vdims, argv[0]);
 
             SAFE(verify_input(s, def), WARN);
-            SAFE(verify_grouped_input(s), WARN);
+            SAFE(verify_grouped_input(s, def), WARN);
 
             s.finalize();
             check_correctness(s, task_executor);
