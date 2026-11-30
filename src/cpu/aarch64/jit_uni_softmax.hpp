@@ -71,6 +71,10 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
                                     && utils::one_of(dst_dt, f32, f16))),
                     VERBOSE_UNSUPPORTED_DT);
 
+            VDISPATCH_SOFTMAX(IMPLICATION(utils::one_of(f16, src_dt, dst_dt),
+                                      mayiuse_f16()),
+                    VERBOSE_UNSUPPORTED_DT);
+
             VDISPATCH_SOFTMAX(IMPLICATION(utils::one_of(bf16, src_dt, dst_dt),
                                       mayiuse_bf16()),
                     VERBOSE_UNSUPPORTED_DT);
@@ -147,9 +151,14 @@ struct jit_uni_softmax_bwd_t : public primitive_t {
             VDISPATCH_SOFTMAX(!is_fwd(), VERBOSE_BAD_PROPKIND);
             VDISPATCH_SOFTMAX(
                     !has_zero_dim_memory(), "zero dims are not supported");
-            VDISPATCH_SOFTMAX(utils::one_of(diff_src_dt, f32, bf16)
-                            && utils::one_of(dst_dt, f32, bf16)
-                            && utils::one_of(diff_dst_dt, f32, bf16),
+            VDISPATCH_SOFTMAX(utils::one_of(diff_src_dt, f32, f16, bf16)
+                            && utils::one_of(dst_dt, f32, f16, bf16)
+                            && utils::one_of(diff_dst_dt, f32, f16, bf16),
+                    VERBOSE_UNSUPPORTED_DT);
+
+            VDISPATCH_SOFTMAX(IMPLICATION(utils::one_of(f16, diff_src_dt,
+                                                  dst_dt, diff_dst_dt),
+                                      mayiuse_f16()),
                     VERBOSE_UNSUPPORTED_DT);
 
             VDISPATCH_SOFTMAX(IMPLICATION(utils::one_of(bf16, diff_src_dt,
