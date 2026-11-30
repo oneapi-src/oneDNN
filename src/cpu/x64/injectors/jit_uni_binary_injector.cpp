@@ -633,6 +633,12 @@ void jit_uni_binary_injector_t<Vmm>::compute_vector_range_impl(
     JIT_ASSERT(IMPLICATION(dt_helper_vmm_needed, free_vmm_idx >= 0)
             && "binary injector: every vmm is in the set");
     if (free_vmm_idx >= 0) vmm_hint = free_vmm_idx;
+    JIT_ASSERT(IMPLICATION(needs_ternary_input
+                               && rhs_arg_data_type == data_type::f8_e4m3
+                               && f8_e4m3_cvt_,
+                       !f8_e4m3_cvt_->is_scratch_vmm(vmm_hint))
+            && "binary injector: ternary helper vmm aliases fp8 converter "
+               "scratch");
     // A replacement is not a register the caller offered, so it is saved even
     // when `preserve_vmm_helper` is false.
     const bool hint_replaced = vmm_hint != user_vmm_hint_;
