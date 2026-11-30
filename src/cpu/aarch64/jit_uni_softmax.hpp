@@ -65,12 +65,6 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
                             && utils::one_of(dst_dt, f32, bf16, f16, s8, u8),
                     VERBOSE_UNSUPPORTED_DT);
 
-            VDISPATCH_SOFTMAX(
-                    IMPLICATION(isa == asimd,
-                            (utils::one_of(src_dt, f32, f16)
-                                    && utils::one_of(dst_dt, f32, f16))),
-                    VERBOSE_UNSUPPORTED_DT);
-
             VDISPATCH_SOFTMAX(IMPLICATION(utils::one_of(f16, src_dt, dst_dt),
                                       mayiuse_f16()),
                     VERBOSE_UNSUPPORTED_DT);
@@ -109,8 +103,7 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
 
     private:
         void init_scratchpad() {
-            if (utils::one_of(dst_md()->data_type, data_type::u8, data_type::s8,
-                        data_type::bf16, data_type::f16)) {
+            if (dst_md()->data_type != data_type::f32) {
                 auto scratchpad = scratchpad_registry().registrar();
                 scratchpad.template book<char>(
                         memory_tracking::names::key_softmax_interim_store,

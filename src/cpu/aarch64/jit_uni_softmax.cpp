@@ -23,12 +23,13 @@
 #include "common/compiler_workarounds.hpp"
 #include "common/dnnl_thread.hpp"
 #include "common/memory_tracking.hpp"
-#include "common/nstl.hpp"
+#include "common/type_helpers.hpp"
 #include "common/utils.hpp"
 
 #include "cpu/aarch64/injectors/jit_uni_eltwise_injector.hpp"
 #include "cpu/aarch64/jit_generator.hpp"
 #include "cpu/aarch64/jit_uni_softmax.hpp"
+#include "cpu/aarch64/utils/jit_io_helper.hpp"
 #include "cpu/cpu_primitive.hpp"
 
 #include "xbyak_aarch64/xbyak_aarch64_util.h"
@@ -80,8 +81,6 @@ struct jit_softmax_base_t : public jit_generator_t {
     XReg reg_src_scales = x6;
     XReg reg_dst_scales = x7;
 
-    const PReg p_shuff0 = p11;
-    const PReg p_shuff1 = p5;
     const PReg injector_mask = p1;
     const PReg injector_tmp = p6;
     const PReg tail_opmask = p2;
@@ -94,6 +93,7 @@ struct jit_softmax_base_t : public jit_generator_t {
     static const int vmax_idx = 29;
     static const int vsbr_idx = vsum_idx; // must be not equal to vmax_idx
     static const int vzero_idx = 30;
+    static const int vsaturation_lbound_idx = 24;
     static const int vsaturation_ubound_idx = vneg_flt_max_idx;
     static const int v_tmp0_idx = 31;
 
@@ -123,11 +123,12 @@ struct jit_softmax_base_t : public jit_generator_t {
     enum class op_t : unsigned { max, sum };
 
     void load_common_params();
-    void compute_predefined_variables();
     XReg xreg_addr(const XReg &base, const XReg &off = XReg(DUMMY_IDX),
             const int disp = 0);
     XReg src_ptr(size_t offt = 0);
     XReg dst_ptr(size_t offt = 0);
+    XReg diff_src_ptr(size_t offt = 0);
+    XReg diff_dst_ptr(size_t offt = 0);
     XReg interim_ptr(size_t offt = 0);
 
     template <typename body_t>
@@ -140,18 +141,6 @@ struct jit_softmax_base_t : public jit_generator_t {
 
     jit_softmax_base_t(const softmax_pd_t *pd, int vlen);
 };
-
-void jit_softmax_base_t::compute_predefined_variables() {
-    axis_simd_full_ = pd_->axis_size() / simd_w_;
-    axis_simd_tail_ = pd_->axis_size() % simd_w_;
-    n_loops_ = axis_simd_full_ / unroll_regs_;
-    loop_tail_ = axis_simd_full_ - n_loops_ * unroll_regs_;
-    src_axis_stride_ = simd_w_ * src_d_.data_type_size();
-    interim_axis_stride_ = simd_w_ * sizeof(float);
-    dst_axis_stride_ = simd_w_ * dst_d_.data_type_size();
-    if (!pd_->is_fwd())
-        diff_dst_axis_stride_ = simd_w_ * diff_dst_d_.data_type_size();
-}
 
 void jit_softmax_base_t::load_common_params() {
     mov(W_TMP_0, float2int(-FLT_MAX));
@@ -207,6 +196,14 @@ XReg jit_softmax_base_t::src_ptr(size_t offt) {
 
 XReg jit_softmax_base_t::dst_ptr(size_t offt) {
     return xreg_addr(reg_dst, reg_dst_spat_offt, offt);
+}
+
+XReg jit_softmax_base_t::diff_src_ptr(size_t offt) {
+    return xreg_addr(reg_diff_src, reg_src_spat_offt, offt);
+}
+
+XReg jit_softmax_base_t::diff_dst_ptr(size_t offt) {
+    return xreg_addr(reg_diff_dst, reg_diff_dst_spat_offt, offt);
 }
 
 XReg jit_softmax_base_t::interim_ptr(size_t offt) {
@@ -276,8 +273,7 @@ void jit_softmax_base_t::forward() {
 }
 
 jit_softmax_base_t::jit_softmax_base_t(const softmax_pd_t *pd, int vlen)
-    : jit_generator_t(nullptr, MAX_CODE_SIZE, true)
-    , pd_(pd)
+    : pd_(pd)
     , src_d_(pd_->is_fwd() ? pd_->src_md() : pd_->diff_src_md())
     , dst_d_(pd_->dst_md())
     , diff_dst_d_(pd_->diff_dst_md())
@@ -285,12 +281,22 @@ jit_softmax_base_t::jit_softmax_base_t(const softmax_pd_t *pd, int vlen)
               && utils::one_of(dst_d_.data_type(), data_type::u8, data_type::s8,
                       data_type::bf16, data_type::f16))
     , vlen_(vlen)
-    , simd_w_(vlen / sizeof(float)) {}
+    , simd_w_(vlen / sizeof(float))
+    , axis_simd_full_(pd_->axis_size() / simd_w_)
+    , axis_simd_tail_(pd_->axis_size() % simd_w_)
+    , n_loops_(axis_simd_full_ / unroll_regs_)
+    , loop_tail_(axis_simd_full_ - n_loops_ * unroll_regs_)
+    , src_axis_stride_(simd_w_ * src_d_.data_type_size())
+    , interim_axis_stride_(simd_w_ * sizeof(float))
+    , dst_axis_stride_(simd_w_ * dst_d_.data_type_size())
+    , diff_dst_axis_stride_(
+              !pd_->is_fwd() ? simd_w_ * diff_dst_d_.data_type_size() : 0) {}
 
 // SVE JIT softmax generator
 struct jit_softmax_sve_t : public jit_softmax_base_t {
     std::unique_ptr<jit_uni_eltwise_injector_t<sve>> exp_injector_;
     std::unique_ptr<jit_uni_eltwise_injector_t<sve>> log_injector_;
+    std::unique_ptr<io::jit_io_helper_t<sve>> io_;
 
     const ZReg vtmp = ZReg(vtmp_idx);
     const ZReg vneg_flt_max = ZReg(vneg_flt_max_idx);
@@ -299,11 +305,13 @@ struct jit_softmax_sve_t : public jit_softmax_base_t {
     const ZReg vmax = ZReg(vmax_idx);
     const ZReg vsbr = ZReg(vsbr_idx);
     const ZReg vzero = ZReg(vzero_idx);
+    const ZReg vsaturation_lbound = ZReg(vsaturation_lbound_idx);
     const ZReg vsaturation_ubound = ZReg(vsaturation_ubound_idx);
     const ZReg v_tmp0 = ZReg(v_tmp0_idx);
 
     void store(const XReg &addr, const ZReg &vmm, data_type_t dt, bool tail);
-    void load(const ZReg &vmm, const XReg &addr, data_type_t dt, bool tail);
+    void load(
+            const ZReg &vmm, const XReg &addr, data_type_t dt, bool tail) const;
     void get_horizontal_op(const ZReg &v, op_t op);
     void accumulate_vmax() override;
     void accumulate_vsum() override;
@@ -311,58 +319,16 @@ struct jit_softmax_sve_t : public jit_softmax_base_t {
     void generate() override;
 
     // SVE-specific functions
-    void uni_fmax(const ZReg &dst, const ZReg &src, const ZReg &src2,
-            const PReg &mask = PReg(DUMMY_IDX));
-    XReg diff_src_ptr(size_t offt = 0);
-    XReg diff_dst_ptr(size_t offt = 0);
-    void prepare_tail_mask();
     void accumulate_vsbr();
     void compute_diff_src();
     void backward();
-    void prepare_mask();
-    void restore_mask();
 
     jit_softmax_sve_t(const softmax_pd_t *pd, int vlen);
 };
 
-void jit_softmax_sve_t::uni_fmax(
-        const ZReg &dst, const ZReg &src, const ZReg &src2, const PReg &mask) {
-    const uint32_t idxDst = dst.getIdx();
-    const uint32_t idxSrc = src.getIdx();
-    const uint32_t idxSrc2 = src2.getIdx();
-    uint32_t pattern = 0;
-    PReg mask_reg(DUMMY_IDX);
-
-    pattern += (idxDst == idxSrc) ? (1 << 2) : 0;
-    pattern += (idxDst == idxSrc2) ? (1 << 1) : 0;
-    pattern += (idxSrc == idxSrc2) ? 1 : 0;
-
-    if (mask.getIdx() == DUMMY_IDX)
-        mask_reg = P_ALL_ONE;
-    else
-        mask_reg = mask;
-
-    switch (pattern) {
-        case 0x4: /* dst = src && dst != src2 && src != src2
-                    This is the most popular case. */
-            fmax(dst.s, mask_reg / T_m, src2.s);
-            break;
-        default: assert(!"Unreachable!"); break;
-    }
-}
-
-XReg jit_softmax_sve_t::diff_src_ptr(size_t offt) {
-    return xreg_addr(reg_diff_src, reg_src_spat_offt, offt);
-}
-
-XReg jit_softmax_sve_t::diff_dst_ptr(size_t offt) {
-    return xreg_addr(reg_diff_dst, reg_diff_dst_spat_offt, offt);
-}
-
 void jit_softmax_sve_t::store(
         const XReg &addr, const ZReg &vmm, data_type_t dt, bool tail) {
     ZReg src_vmm = vmm;
-    const PReg opmask = tail ? tail_opmask : P_ALL_ONE;
 
     if (is_logsoftmax_ && dt != data_type::f32) {
         // Need to keep the original data in fp32 since we apply exp after
@@ -371,68 +337,12 @@ void jit_softmax_sve_t::store(
         mov(src_vmm.d, vmm.d);
     }
 
-    switch (dt) {
-        case data_type::f32: st1w(src_vmm.s, opmask, ptr(addr)); break;
-        case data_type::bf16:
-            bfcvt(src_vmm.h, P_ALL_ONE / T_m, src_vmm.s);
-            st1h(src_vmm.s, opmask, ptr(addr));
-            break;
-        case data_type::f16:
-            fcvt(src_vmm.h, P_ALL_ONE / T_m, src_vmm.s);
-            st1h(src_vmm.s, opmask, ptr(addr));
-            break;
-        case data_type::u8:
-            uni_clear(vzero); // since vzero might be spoiled
-            saturate_f32(src_vmm, vzero, vsaturation_ubound, data_type::u8,
-                    P_ALL_ONE);
-            frinti(src_vmm.s, P_ALL_ONE / T_m, src_vmm.s);
-            fcvtzu(src_vmm.s, P_ALL_ONE / T_m, src_vmm.s);
-            st1b(src_vmm.s, opmask, ptr(addr));
-            break;
-        case data_type::s8:
-            saturate_f32(src_vmm, vzero, vsaturation_ubound, data_type::s8,
-                    P_ALL_ONE);
-            frinti(src_vmm.s, opmask / T_m, src_vmm.s);
-            fcvtzs(src_vmm.s, opmask / T_m, src_vmm.s);
-            smax(src_vmm.s, -128);
-            st1b(src_vmm.s, opmask, ptr(addr));
-            break;
-        default: assert(!"unsupported"); break;
-    }
+    io_->store(dt, src_vmm, addr, tail);
 }
 
-void jit_softmax_sve_t::load(
-        const ZReg &vmm, const XReg &addr, const data_type_t dt, bool tail) {
-    PReg tmp_mask = P_ALL_ONE;
-    ZRegS effective_vmm = vmm.s;
-
-    if (tail) tmp_mask = tail_opmask;
-
-    switch (dt) {
-        case data_type::f32: ld1w(effective_vmm, tmp_mask, ptr(addr)); break;
-        case data_type::bf16:
-            ld1h(effective_vmm, tmp_mask / T_z, ptr(addr));
-            lsl(effective_vmm, effective_vmm,
-                    0x10); // Shift left by 16 bits
-            break;
-        case data_type::f16:
-            ld1h(effective_vmm, tmp_mask / T_z, ptr(addr));
-            fcvt(effective_vmm, P_ALL_ONE / T_m, ZRegH(effective_vmm.getIdx()));
-            break;
-        case data_type::u8:
-            ld1b(effective_vmm, tmp_mask / T_z, ptr(addr));
-            scvtf(effective_vmm, P_ALL_ONE / T_m, effective_vmm);
-            break;
-        case data_type::s8:
-            ld1sb(effective_vmm, tmp_mask / T_z, ptr(addr));
-            scvtf(effective_vmm, P_ALL_ONE / T_m, effective_vmm);
-            break;
-        default: assert(!"unsupported"); break;
-    }
-}
-
-void jit_softmax_sve_t::prepare_tail_mask() {
-    set_preg(tail_opmask.s, axis_simd_tail_, X_TMP_0);
+void jit_softmax_sve_t::load(const ZReg &vmm, const XReg &addr,
+        const data_type_t dt, bool tail) const {
+    io_->load(dt, vmm, addr, tail);
 }
 
 void jit_softmax_sve_t::get_horizontal_op(const ZReg &v, op_t op) {
@@ -453,11 +363,9 @@ void jit_softmax_sve_t::accumulate_vmax() {
             ZReg vreg_tmp_src = ZReg(data_vreg_start_idx + i);
             load(vreg_tmp_src, src_ptr(src_axis_stride_ * i),
                     src_d_.data_type(), tail);
-            if (tail) {
-                uni_fmax(vmax, vmax, vreg_tmp_src, tail_opmask);
-            } else {
-                uni_fmax(vmax, vmax, vreg_tmp_src);
-            }
+
+            const auto &mask = tail ? tail_opmask : P_ALL_ONE;
+            fmax(vmax.s, mask / T_m, vreg_tmp_src.s);
         }
     });
 
@@ -465,13 +373,9 @@ void jit_softmax_sve_t::accumulate_vmax() {
 }
 
 void jit_softmax_sve_t::accumulate_vsum() {
-    // Initialize saturation vector register
-    if (utils::one_of(dst_d_.data_type(), data_type::u8, data_type::s8)) {
-        init_saturate_f32(vzero, vsaturation_ubound, reg_tmp, data_type::f32,
-                dst_d_.data_type());
-    }
+    io_->init_saturation(dst_d_.data_type());
 
-    eor(vsum.d, vsum.d, vsum.d); // flush to zero before accumulation
+    uni_clear(vsum);
 
     axis_loop([&](int unroll, bool tail = false) {
         const int vmm_start = data_vreg_start_idx;
@@ -567,7 +471,7 @@ void jit_softmax_sve_t::compute_dst() {
 }
 
 void jit_softmax_sve_t::accumulate_vsbr() {
-    eor(vsbr.d, vsbr.d, vsbr.d); // flush to zero before accumulation
+    uni_clear(vsbr);
 
     axis_loop([&](int unroll, bool tail = false) {
         for (int i = 0; i < unroll; i++) {
@@ -616,58 +520,43 @@ void jit_softmax_sve_t::backward() {
     compute_diff_src();
 }
 
-void jit_softmax_sve_t::prepare_mask() {
-    if (simd_w_ > cpu_isa_traits<sve_128>::vlen / sizeof(float)) {
-        sub_imm(sp, sp, 64 * 2, X_TMP_0);
-        str(p_shuff0, ptr(sp, 0, MUL_VL));
-        str(p_shuff1, ptr(sp, 1, MUL_VL));
-        not_(P_TMP_1.b, P_ALL_ONE, P_ALL_ONE.b);
-        trn1(p_shuff0.d, P_ALL_ONE.d, P_TMP_1.d);
-        trn1(p_shuff0.d, p_shuff0.d, p_shuff0.d);
-        trn1(p_shuff1.s, P_ALL_ONE.s, P_TMP_1.s);
-    }
-
-    if (simd_w_ != cpu_sveLen / sizeof(float))
-        set_preg(P_ALL_ONE.s, simd_w_, X_TMP_0);
-}
-
-void jit_softmax_sve_t::restore_mask() {
-    if (simd_w_ > cpu_isa_traits<sve_128>::vlen / sizeof(float)) {
-        ldr(p_shuff0, ptr(sp, 0, MUL_VL));
-        ldr(p_shuff1, ptr(sp, 1, MUL_VL));
-        add_imm(sp, sp, 64 * 2, X_TMP_0);
-    }
-}
-
 void jit_softmax_sve_t::generate() {
-    if (pd_->is_fwd() || is_logsoftmax_) {
-        exp_injector_.reset(new jit_uni_eltwise_injector_t<sve>(this,
-                alg_kind::eltwise_exp, 0.0f, 0.0f, 1.0f, false,
-                reg_exp_injector_table, injector_mask, injector_tmp));
-        exp_injector_->set_input_range(-INFINITY, 0.f);
-    }
-    if (pd_->is_fwd() && is_logsoftmax_) {
-        log_injector_.reset(new jit_uni_eltwise_injector_t<sve>(this,
-                alg_kind::eltwise_log, 0.0f, 0.0f, 1.0f, true,
-                reg_log_injector_table, injector_mask, injector_tmp));
-    }
-
-    compute_predefined_variables();
     preamble();
 
-    prepare_mask();
+    if (pd_->is_fwd() || is_logsoftmax_) {
+        safe_ptr_assign(exp_injector_,
+                new jit_uni_eltwise_injector_t<sve>(this, alg_kind::eltwise_exp,
+                        0.0f, 0.0f, 1.0f, false, reg_exp_injector_table,
+                        injector_mask, injector_tmp));
+        exp_injector_->set_input_range(-INFINITY, 0.f);
+        exp_injector_->load_table_addr();
+    }
 
-    if (exp_injector_) exp_injector_->load_table_addr();
-    if (log_injector_) log_injector_->load_table_addr();
-    if (axis_simd_tail_) prepare_tail_mask();
+    if (pd_->is_fwd() && is_logsoftmax_) {
+        safe_ptr_assign(log_injector_,
+                new jit_uni_eltwise_injector_t<sve>(this, alg_kind::eltwise_log,
+                        0.0f, 0.0f, 1.0f, true, reg_log_injector_table,
+                        injector_mask, injector_tmp));
+        log_injector_->load_table_addr();
+    }
+
+    io::tail_conf_t tail_conf(axis_simd_tail_, tail_opmask);
+    io::saturation_conf_t<ZReg> sat_conf(
+            vsaturation_lbound, vsaturation_ubound);
+    safe_ptr_assign(io_,
+            new io::jit_io_helper_t<sve>(this, sat_conf, tail_conf, X_TMP_0));
+
+    if (axis_simd_tail_) io_->init_tail();
+
     load_common_params();
+
     if (pd_->is_fwd())
         forward();
     else
         backward();
 
-    restore_mask();
     postamble();
+
     if (exp_injector_) exp_injector_->prepare_table();
     if (log_injector_) log_injector_->prepare_table();
 }
@@ -679,18 +568,17 @@ jit_softmax_sve_t::jit_softmax_sve_t(const softmax_pd_t *pd, int vlen)
 struct jit_softmax_asimd_t : public jit_softmax_base_t {
     std::unique_ptr<jit_uni_eltwise_injector_t<asimd>> exp_injector_;
     std::unique_ptr<jit_uni_eltwise_injector_t<asimd>> log_injector_;
+    std::unique_ptr<io::jit_io_helper_t<asimd>> io_;
 
-    const VReg vtmp = VReg(vtmp_idx);
-    const VReg vneg_flt_max = VReg(vneg_flt_max_idx);
-    const VReg vone = VReg(vone_idx);
-    const VReg vsum = VReg(vsum_idx);
-    const VReg vmax = VReg(vmax_idx);
-    const VReg vzero = VReg(vzero_idx);
+    const VReg vtmp {vtmp_idx};
+    const VReg vneg_flt_max {vneg_flt_max_idx};
+    const VReg vone {vone_idx};
+    const VReg vsum {vsum_idx};
+    const VReg vmax {vmax_idx};
+    const VReg vzero {vzero_idx};
+    const VReg vsaturation_lbound {vsaturation_lbound_idx};
+    const VReg vsaturation_ubound {vsaturation_ubound_idx};
 
-    void store(
-            const XReg &addr, const VReg &vmm, const data_type_t dt, bool tail);
-    void load(const VReg &vmm, const XReg &addr, const data_type_t dt,
-            bool tail, const VReg &fill);
     void get_horizontal_op(const VReg &v, op_t op);
     void accumulate_vmax() override;
     void accumulate_vsum() override;
@@ -698,95 +586,19 @@ struct jit_softmax_asimd_t : public jit_softmax_base_t {
     void generate() override;
 
     // ASIMD-specific functions
-    void clear_unused_tail_lanes(const VReg &vmm);
+    void fill_tail_lanes(const VReg &vmm, const SReg &fill_val);
 
     jit_softmax_asimd_t(const softmax_pd_t *pd);
 };
 
-void jit_softmax_asimd_t::load(const VReg &vmm, const XReg &addr,
-        const data_type_t dt, bool tail, const VReg &fill) {
-    if (!tail) {
-        switch (dt) {
-            case data_type::f32: ldr(QReg(vmm.getIdx()), ptr(addr)); break;
-            case data_type::f16:
-                ld1(VReg4H(vmm.getIdx()), ptr(addr));
-                fcvtl(VReg4S(vmm.getIdx()), VReg4H(vmm.getIdx()));
-                break;
-            default: assert(!"unsupported"); break;
-        }
-        return;
-    }
-
-    mov(VReg16B(vmm.getIdx()), VReg16B(fill.getIdx()));
-    mov(X_TMP_0, addr);
-
-    if (dt == data_type::f32) {
-        // Handle tail lane 0 separately.
-        ld1(VReg4S(vmm.getIdx())[0], ptr(X_TMP_0));
-        // Fill lanes [1, axis_simd_tail_) with per-lane loads.
-        for (size_t i = 1; i < axis_simd_tail_; i++) {
-            add_imm(X_TMP_1, X_TMP_0, i * sizeof(float), X_TMP_2);
-            ld1(VReg4S(vmm.getIdx())[i], ptr(X_TMP_1));
-        }
-    } else if (dt == data_type::f16) {
-        HReg cvt_vmm = HReg(24);
-        // Handle tail lane 0 separately.
-        ldr(cvt_vmm, ptr(X_TMP_0));
-        fcvt(SReg(cvt_vmm.getIdx()), cvt_vmm);
-        mov(VReg4S(vmm.getIdx())[0], VReg4S(cvt_vmm.getIdx())[0]);
-        // Fill lanes [1, axis_simd_tail_) with per-lane loads.
-        for (size_t i = 1; i < axis_simd_tail_; i++) {
-            add_imm(X_TMP_1, X_TMP_0, i * sizeof(float16_t), X_TMP_2);
-            ldr(cvt_vmm, ptr(X_TMP_1));
-            fcvt(SReg(cvt_vmm.getIdx()), cvt_vmm);
-            mov(VReg4S(vmm.getIdx())[i], VReg4S(cvt_vmm.getIdx())[0]);
-        }
-    } else {
-        assert(!"unsupported");
-    }
-}
-
-void jit_softmax_asimd_t::clear_unused_tail_lanes(const VReg &vmm) {
+void jit_softmax_asimd_t::fill_tail_lanes(
+        const VReg &vmm, const SReg &fill_val) {
     if (!axis_simd_tail_) return;
+    assert(axis_simd_tail_ < simd_w_);
+
+    const auto &fill_lane = VReg4S(fill_val.getIdx())[0];
     for (size_t lane = axis_simd_tail_; lane < simd_w_; lane++)
-        mov(vmm.s[lane], vzero.s[0]);
-}
-
-void jit_softmax_asimd_t::store(
-        const XReg &addr, const VReg &vmm, const data_type_t dt, bool tail) {
-    if (!tail) {
-        switch (dt) {
-            case data_type::f32: str(QReg(vmm.getIdx()), ptr(addr)); break;
-            case data_type::f16:
-                fcvtn(VReg4H(vmm.getIdx()), vmm.s);
-                st1(VReg4H(vmm.getIdx()), ptr(addr));
-                break;
-            default: assert(!"unsupported"); break;
-        }
-        return;
-    }
-
-    mov(X_TMP_0, addr);
-    if (dt == data_type::f32) {
-        // Handle tail lane 0 separately.
-        st1(VReg4S(vmm.getIdx())[0], ptr(X_TMP_0));
-        // Store lanes [1, axis_simd_tail_) with per-lane stores.
-        for (size_t i = 1; i < axis_simd_tail_; i++) {
-            add_imm(X_TMP_1, X_TMP_0, i * sizeof(float), X_TMP_2);
-            st1(VReg4S(vmm.getIdx())[i], ptr(X_TMP_1));
-        }
-    } else if (dt == data_type::f16) {
-        fcvtn(VReg4H(vmm.getIdx()), vmm.s);
-        // Handle tail lane 0 separately.
-        st1(VReg4H(vmm.getIdx())[0], ptr(X_TMP_0));
-        // Store lanes [1, axis_simd_tail_) with per-lane stores.
-        for (size_t i = 1; i < axis_simd_tail_; i++) {
-            add_imm(X_TMP_1, X_TMP_0, i * sizeof(float16_t), X_TMP_2);
-            st1(VReg4H(vmm.getIdx())[i], ptr(X_TMP_1));
-        }
-    } else {
-        assert(!"unsupported");
-    }
+        mov(vmm.s[lane], fill_lane);
 }
 
 void jit_softmax_asimd_t::get_horizontal_op(const VReg &v, op_t op) {
@@ -806,8 +618,9 @@ void jit_softmax_asimd_t::accumulate_vmax() {
     axis_loop([&](int unroll, bool tail) {
         for (int i = 0; i < unroll; i++) {
             VReg vreg_tmp_src = VReg(data_vreg_start_idx + i);
-            load(vreg_tmp_src, src_ptr(src_axis_stride_ * i),
-                    src_d_.data_type(), tail, vneg_flt_max);
+            io_->load(src_d_.data_type(), vreg_tmp_src,
+                    src_ptr(src_axis_stride_ * i), tail);
+            if (tail) fill_tail_lanes(vreg_tmp_src, SReg {vneg_flt_max_idx});
             fmax(vmax.s, vmax.s, vreg_tmp_src.s);
         }
     });
@@ -816,8 +629,9 @@ void jit_softmax_asimd_t::accumulate_vmax() {
 }
 
 void jit_softmax_asimd_t::accumulate_vsum() {
-    eor(vsum.b, vsum.b, vsum.b); // flush to zero before accumulation
-    eor(vzero.b, vzero.b, vzero.b);
+    io_->init_saturation(dst_d_.data_type());
+    uni_clear(vsum);
+    uni_clear(vzero);
 
     axis_loop([&](int unroll, bool tail) {
         const int vmm_start = data_vreg_start_idx;
@@ -825,16 +639,16 @@ void jit_softmax_asimd_t::accumulate_vsum() {
 
         for (int i = 0; i < unroll; i++) {
             VReg vreg_tmp_src = VReg(data_vreg_start_idx + i);
-            load(vreg_tmp_src, src_ptr(src_axis_stride_ * i),
-                    src_d_.data_type(), tail, vzero);
+            io_->load(src_d_.data_type(), vreg_tmp_src,
+                    src_ptr(src_axis_stride_ * i), tail);
             fsub(vreg_tmp_src.s, vreg_tmp_src.s, vmax.s);
             if (is_logsoftmax_) { // store before applying exp
                 if (need_scratchpad_) {
-                    store(interim_ptr(interim_axis_stride_ * i), vreg_tmp_src,
-                            data_type::f32, tail);
+                    io_->store(data_type::f32, vreg_tmp_src,
+                            interim_ptr(interim_axis_stride_ * i), tail);
                 } else {
-                    store(dst_ptr(dst_axis_stride_ * i), vreg_tmp_src,
-                            dst_d_.data_type(), tail);
+                    io_->store(dst_d_.data_type(), vreg_tmp_src,
+                            dst_ptr(dst_axis_stride_ * i), tail);
                 }
             }
         }
@@ -843,15 +657,15 @@ void jit_softmax_asimd_t::accumulate_vsum() {
 
         for (int i = 0; i < unroll; i++) {
             VReg vreg_tmp_src = VReg(data_vreg_start_idx + i);
-            if (tail) clear_unused_tail_lanes(vreg_tmp_src);
+            if (tail) fill_tail_lanes(vreg_tmp_src, SReg {vzero_idx});
             fadd(vsum.s, vsum.s, vreg_tmp_src.s);
             if (is_softmax_) { // store after applying exp
                 if (need_scratchpad_) {
-                    store(interim_ptr(interim_axis_stride_ * i), vreg_tmp_src,
-                            data_type::f32, tail);
+                    io_->store(data_type::f32, vreg_tmp_src,
+                            interim_ptr(interim_axis_stride_ * i), tail);
                 } else {
-                    store(dst_ptr(dst_axis_stride_ * i), vreg_tmp_src,
-                            dst_d_.data_type(), tail);
+                    io_->store(dst_d_.data_type(), vreg_tmp_src,
+                            dst_ptr(dst_axis_stride_ * i), tail);
                 }
             }
         }
@@ -877,11 +691,11 @@ void jit_softmax_asimd_t::compute_dst() {
         for (int i = 0; i < unroll; i++) {
             VReg vreg_tmp_src = VReg(data_vreg_start_idx + i);
             if (need_scratchpad_) {
-                load(vreg_tmp_src, interim_ptr(interim_axis_stride_ * i),
-                        data_type::f32, tail, vzero);
+                io_->load(data_type::f32, vreg_tmp_src,
+                        interim_ptr(interim_axis_stride_ * i), tail);
             } else {
-                load(vreg_tmp_src, dst_ptr(dst_axis_stride_ * i),
-                        dst_d_.data_type(), tail, vzero);
+                io_->load(dst_d_.data_type(), vreg_tmp_src,
+                        dst_ptr(dst_axis_stride_ * i), tail);
             }
             if (is_softmax_) { fmul(vreg_tmp_src.s, vreg_tmp_src.s, vsum.s); }
             if (is_logsoftmax_) {
@@ -900,35 +714,45 @@ void jit_softmax_asimd_t::compute_dst() {
                 fmul(vreg_tmp_src.s, vreg_tmp_src.s, v_dst_scale.s);
             }
 
-            store(dst_ptr(dst_axis_stride_ * i), vreg_tmp_src,
-                    dst_d_.data_type(), tail);
+            io_->store(dst_d_.data_type(), vreg_tmp_src,
+                    dst_ptr(dst_axis_stride_ * i), tail);
         }
     });
 }
 
 void jit_softmax_asimd_t::generate() {
+    preamble();
     assert(pd_->is_fwd());
 
-    exp_injector_.reset(new jit_uni_eltwise_injector_t<asimd>(this,
-            alg_kind::eltwise_exp, 0.0f, 0.0f, 1.0f, false,
-            reg_exp_injector_table, injector_mask, injector_tmp));
+    safe_ptr_assign(exp_injector_,
+            new jit_uni_eltwise_injector_t<asimd>(this, alg_kind::eltwise_exp,
+                    0.0f, 0.0f, 1.0f, false, reg_exp_injector_table,
+                    injector_mask, injector_tmp));
     exp_injector_->set_input_range(-INFINITY, 0.f);
+    exp_injector_->load_table_addr();
 
     if (is_logsoftmax_) {
-        log_injector_.reset(new jit_uni_eltwise_injector_t<asimd>(this,
-                alg_kind::eltwise_log, 0.0f, 0.0f, 1.0f, true,
-                reg_log_injector_table, injector_mask, injector_tmp));
+        safe_ptr_assign(log_injector_,
+                new jit_uni_eltwise_injector_t<asimd>(this,
+                        alg_kind::eltwise_log, 0.0f, 0.0f, 1.0f, true,
+                        reg_log_injector_table, injector_mask, injector_tmp));
+        log_injector_->load_table_addr();
     }
 
-    compute_predefined_variables();
-    preamble();
+    io::tail_conf_t tail_conf(axis_simd_tail_, tail_opmask);
+    io::saturation_conf_t<VReg> sat_conf(
+            vsaturation_lbound, vsaturation_ubound);
 
-    exp_injector_->load_table_addr();
-    if (log_injector_) log_injector_->load_table_addr();
+    safe_ptr_assign(io_,
+            new io::jit_io_helper_t<asimd>(this, sat_conf, tail_conf, X_TMP_0));
+
+    if (axis_simd_tail_) io_->init_tail();
+
     load_common_params();
     forward();
 
     postamble();
+
     exp_injector_->prepare_table();
     if (log_injector_) log_injector_->prepare_table();
 }
