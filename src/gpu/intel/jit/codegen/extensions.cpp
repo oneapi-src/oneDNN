@@ -55,7 +55,7 @@ void eltwise(ngen_generator_t &host, ir::ngen_register_scope_t &scope,
             const auto &scales_dst = args[2].reg_buf_data();
             inj.compute(ngen::GRFRange(r.base(), count),
                     scales_dst.reg_data().getBase(),
-                    scales_dst.reg_data().getOffset(), func.dst_dt);
+                    scales_dst.reg_data().getByteOffset(), func.dst_dt);
         } else {
             inj.compute(ngen::GRFRange(r.base(), count));
         }

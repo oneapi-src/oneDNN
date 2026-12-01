@@ -313,27 +313,18 @@ void eltwise_injector_f32_t<ngen_generator_t>::round_compute_fwd(
     h->rnde(simd, r, r);
 }
 
-// Note: since interface can only take a single `GRF`, but block of `32` for MX
-// scaling requires two GRFs, `off` argument is responsible to get a second
-// part of 32-element block.
-// When computing the scale, both `r` and `GRF(off)` (a.k.a. `r_alt`) must be
-// updated or used.
+// Computes the scale of one 32-element MX group spread over registers `lo` and
+// `hi`, applies it to both, and stores it to `scale_dst`.
 template <typename ngen_generator_t>
-void eltwise_injector_f32_t<ngen_generator_t>::mx_scale_compute_fwd(int simd,
-        const ngen::GRF &r, int off, const ngen::Subregister &seed, int nreg,
-        const ngen::DataType dst_dt, int phase) {
-    assert(simd == 32);
+void eltwise_injector_f32_t<ngen_generator_t>::mx_scale_compute_fwd(
+        const ngen::GRF &lo, const ngen::GRF &hi,
+        const ngen::Subregister &scale_dst, const ngen::DataType dst_dt) {
+    assert(GRF::bytes(hw()) == 16 * sizeof(float));
     assert(utils::one_of(dst_dt, ngen::DataType::bf8, ngen::DataType::hf8,
             ngen::DataType::e2m1));
 
-    int scale_off = (phase / nreg * 4);
-    int grf_bytes = GRF::bytes(hw());
-    int scale_reg_incr = scale_off / grf_bytes;
-    auto scale_dst = scale_reg_incr ? ngen::GRF(seed.getBase() + scale_reg_incr)
-                                              .ub(scale_off % grf_bytes)
-                                    : seed.ub(scale_off);
-
-    ngen::GRF r_alt(off);
+    auto r = lo.f();
+    auto r_alt = hi;
     auto max = scratch_[0].f();
 
     // Inverse max float within e8m0 range for f8_e2m5, f8_e4m3, f4_e2m1.
@@ -958,6 +949,20 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(const int *grfs,
         int ngrf, const int seed, const int off, const ngen::DataType dt) {
     using namespace alg_kind;
 
+    if (alg_ == eltwise_mx_scale) {
+        // Scales of consecutive register pairs are stored 4 bytes apart.
+        gpu_assert(ngrf % 2 == 0);
+        ngen::Subregister scale_dsts[ngen::GRF::maxRegs() / 2];
+        int grf_bytes = GRF::bytes(hw());
+        for (int i = 0; i < ngrf / 2; i++) {
+            int scale_off = off + 4 * i;
+            scale_dsts[i] = GRF(seed + scale_off / grf_bytes)
+                                    .ub(scale_off % grf_bytes);
+        }
+        compute_mx_scale(grfs, ngrf, scale_dsts, dt);
+        return;
+    }
+
     auto bmax = max_batch_size();
     auto phases = phase_count(alg_);
 
@@ -993,15 +998,6 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(const int *grfs,
 
                 int simd = nreg * GRF::bytes(hw()) / sizeof(float);
 
-                auto base_t = base;
-                int grf1 = grf0;
-                if (alg_ == eltwise_mx_scale) {
-                    gpu_assert(off > 0 && batch % (2 * off) == 0);
-                    int g_idx = ii / 2;
-                    int lo = idx0 + g_idx + off * (g_idx / off);
-                    base_t = GRF(grfs[lo]).f();
-                    grf1 = grfs[lo + off];
-                }
                 if (is_fwd_) {
                     switch ((int)alg_) {
                         case eltwise_elu:
@@ -1082,10 +1078,6 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(const int *grfs,
                             sround_compute_fwd(simd, base, phase,
                                     GRF(seed).ud(off), dt, ii);
                             break;
-                        case eltwise_mx_scale:
-                            mx_scale_compute_fwd(simd, base_t, grf1,
-                                    GRF(seed).ud(0), nreg, dt, ii);
-                            break;
                         default: assert(!"unsupported eltwise algorithm");
                     }
                 } else {
@@ -1128,6 +1120,17 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(
         grfs[i] = regs.getBase() + i;
 
     compute(grfs, regs.getLen(), seed, off, dt);
+}
+
+template <typename ngen_generator_t>
+void eltwise_injector_f32_t<ngen_generator_t>::compute_mx_scale(const int *grfs,
+        int ngrf, const ngen::Subregister *scale_dsts,
+        const ngen::DataType dt) {
+    gpu_assert(alg_ == alg_kind::eltwise_mx_scale && is_fwd_);
+    gpu_assert(ngrf % 2 == 0);
+    for (int i = 0; i < ngrf / 2; i++)
+        mx_scale_compute_fwd(
+                GRF(grfs[2 * i]), GRF(grfs[2 * i + 1]), scale_dsts[i], dt);
 }
 
 template <typename ngen_generator_t>

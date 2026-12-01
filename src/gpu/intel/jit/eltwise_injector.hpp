@@ -74,6 +74,11 @@ struct eltwise_injector_f32_t {
             ngen::DataType = ngen::DataType::invalid);
     void compute(const int *grfs, int ngrf, int seed = -1, int seed_off = 0,
             ngen::DataType = ngen::DataType::invalid);
+    // MX scaling: `grfs` holds (lo, hi) register pairs, each forming one
+    // 32-element f32 group; the e8m0 scale of pair i is stored to
+    // `scale_dsts[i]`.
+    void compute_mx_scale(const int *grfs, int ngrf,
+            const ngen::Subregister *scale_dsts, ngen::DataType dt);
 
 private:
     const alg_kind_t alg_;
@@ -124,9 +129,8 @@ private:
     void sround_compute_fwd(int simd, const ngen::GRF &r, int phase,
             const ngen::Subregister &seed, const ngen::DataType dst_dt,
             int off);
-    void mx_scale_compute_fwd(int simd, const ngen::GRF &r, int phase,
-            const ngen::Subregister &dst_base, int dst_off,
-            const ngen::DataType dst_dt, int off);
+    void mx_scale_compute_fwd(const ngen::GRF &lo, const ngen::GRF &hi,
+            const ngen::Subregister &scale_dst, const ngen::DataType dst_dt);
     void philox_4x32(
             int simd, const ngen::Subregister &seed, const ngen::GRF &bias);
     void swish_compute_fwd(int simd, const ngen::GRF &r, int phase, int off);
