@@ -37,13 +37,12 @@ namespace cpu {
 namespace aarch64 {
 
 namespace softmax_impl {
-template <cpu_isa_t isa>
-struct driver_t;
+struct kernel_t;
 }
 
-template <cpu_isa_t isa>
 struct jit_uni_softmax_fwd_t : public primitive_t {
     struct pd_t : public cpu_softmax_fwd_pd_t {
+    public:
         using cpu_softmax_fwd_pd_t::cpu_softmax_fwd_pd_t;
 
         DECLARE_COMMON_PD_T(
@@ -56,7 +55,9 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
             const auto src_dt = src_md()->data_type;
             const auto dst_dt = dst_md()->data_type;
 
-            VDISPATCH_SOFTMAX(mayiuse(isa), VERBOSE_UNSUPPORTED_ISA);
+            // Setup isa
+            isa = mayiuse(sve) ? sve : asimd;
+
             VDISPATCH_SOFTMAX(is_fwd(), VERBOSE_BAD_PROPKIND);
             VDISPATCH_SOFTMAX(
                     !has_zero_dim_memory(), "zero dims are not supported");
@@ -93,13 +94,14 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
             VDISPATCH_SOFTMAX(src_and_dst_match, VERBOSE_TENSOR_FORMAT_MISMATCH,
                     "src", "dst");
 
-            nthr_ = dnnl_get_max_threads();
+            nthr = dnnl_get_max_threads();
             init_scratchpad();
 
             return status::success;
         }
 
-        int nthr_; // To not exceed the limit in execute used for set up.
+        int nthr; // To not exceed the limit in execute used for set up.
+        cpu_isa_t isa = isa_undef;
 
     private:
         void init_scratchpad() {
@@ -107,7 +109,7 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
                 auto scratchpad = scratchpad_registry().registrar();
                 scratchpad.template book<char>(
                         memory_tracking::names::key_softmax_interim_store,
-                        axis_size(true) * sizeof(float) * nthr_);
+                        axis_size(true) * sizeof(float) * nthr);
             }
         }
     };
@@ -121,26 +123,28 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
 
 private:
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
-    std::unique_ptr<softmax_impl::driver_t<isa>> softmax_driver_;
+    std::unique_ptr<softmax_impl::kernel_t> softmax_kernel_;
 
     DNNL_DISALLOW_COPY_AND_ASSIGN(jit_uni_softmax_fwd_t);
 };
 
-template <cpu_isa_t isa>
 struct jit_uni_softmax_bwd_t : public primitive_t {
     struct pd_t : public cpu_softmax_bwd_pd_t {
+    public:
         using cpu_softmax_bwd_pd_t::cpu_softmax_bwd_pd_t;
 
         DECLARE_COMMON_PD_T(
                 JIT_IMPL_NAME_HELPER("jit:", isa, ""), jit_uni_softmax_bwd_t);
 
         status_t init(const engine_t *engine) {
+            // Setup isa
+            isa = mayiuse(sve) ? sve : asimd;
+
             using namespace data_type;
             const auto diff_src_dt = diff_src_md()->data_type;
             const auto dst_dt = dst_md()->data_type;
             const auto diff_dst_dt = diff_dst_md()->data_type;
 
-            VDISPATCH_SOFTMAX(mayiuse(isa), VERBOSE_UNSUPPORTED_ISA);
             VDISPATCH_SOFTMAX(!is_fwd(), VERBOSE_BAD_PROPKIND);
             VDISPATCH_SOFTMAX(
                     !has_zero_dim_memory(), "zero dims are not supported");
@@ -167,6 +171,7 @@ struct jit_uni_softmax_bwd_t : public primitive_t {
 
             const memory_desc_wrapper diff_src_d(diff_src_md());
             const memory_desc_wrapper diff_dst_d(diff_dst_md());
+
             VDISPATCH_SOFTMAX(diff_src_d.is_plain(), VERBOSE_UNSUPPORTED_TAG_S,
                     "diff_src");
             VDISPATCH_SOFTMAX(diff_src_d.is_dense()
@@ -178,26 +183,29 @@ struct jit_uni_softmax_bwd_t : public primitive_t {
             VDISPATCH_SOFTMAX(diff_src_and_diff_dst_match,
                     VERBOSE_TENSOR_FORMAT_MISMATCH, "diff_src", "diff_dst");
 
-            const bool dst_and_diff_dst_match
-                    = memory_desc_wrapper(dst_md()) == diff_dst_d;
+            const memory_desc_wrapper dst_d(dst_md());
+            const bool dst_and_diff_dst_match = (dst_d == diff_dst_d);
             VDISPATCH_SOFTMAX(dst_and_diff_dst_match,
                     VERBOSE_TENSOR_FORMAT_MISMATCH, "dst", "diff_dst");
 
             return status::success;
         }
+
+        cpu_isa_t isa = isa_undef;
     };
 
     jit_uni_softmax_bwd_t(const pd_t *apd);
-    ~jit_uni_softmax_bwd_t() override;
 
     status_t init(engine_t *engine) override;
 
     status_t execute(const exec_ctx_t &ctx) const override;
 
+    ~jit_uni_softmax_bwd_t() override;
+
 private:
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
 
-    std::unique_ptr<softmax_impl::driver_t<isa>> softmax_driver_;
+    std::unique_ptr<softmax_impl::kernel_t> softmax_kernel_;
 
     DNNL_DISALLOW_COPY_AND_ASSIGN(jit_uni_softmax_bwd_t);
 };

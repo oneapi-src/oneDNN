@@ -285,6 +285,11 @@ public:
     void uni_fadd_reduce(
             const Xbyak_aarch64::SReg &dst, const Xbyak_aarch64::VReg4S &src);
 
+    void uni_fmaxv(
+            const Xbyak_aarch64::SReg &dst, const Xbyak_aarch64::ZRegS &src);
+    void uni_fmaxv(
+            const Xbyak_aarch64::SReg &dst, const Xbyak_aarch64::VReg4S &src);
+
     void uni_fcvtzs(
             const Xbyak_aarch64::VReg4S &d, const Xbyak_aarch64::VReg4S &s);
 
@@ -338,6 +343,13 @@ public:
     void float_point_fused_multiply_add(const Xbyak_aarch64::VReg &dst_vmm,
             const Xbyak_aarch64::VReg &src1_vmm,
             const Xbyak_aarch64::VReg &src2_vmm);
+
+    void uni_fmls(const Xbyak_aarch64::ZRegS &dst_vmm,
+            const Xbyak_aarch64::ZRegS &src1_vmm,
+            const Xbyak_aarch64::ZRegS &src2_vmm);
+    void uni_fmls(const Xbyak_aarch64::VReg4S &dst_vmm,
+            const Xbyak_aarch64::VReg4S &src1_vmm,
+            const Xbyak_aarch64::VReg4S &src2_vmm);
 
     template <typename T>
     void uni_fmax(const T &dst, const T &src, const T &src2) {
