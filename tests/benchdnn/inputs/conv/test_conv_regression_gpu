@@ -51,3 +51,5 @@ g16mb1ic16id120ih200iw340oc16od60oh100ow170kd3kh3kw3sd2sh2sw2pd0ph0pw0
 --reset --dir=FWD_D --stag=abx --dtag=abx g64mb16ic64iw1oc64ow3kw2pw2dw1
 # SLM reduction GRF usage estimate (uxlfoundation/oneDNN#5730)
 --reset --dir=BWD_D --dt=f32 --stag=abcd --wtag=abcd --dtag=abcd mb1ic128ih3iw11oc512oh1ow11kh5kw1sh3sw1ph2pw0
+# small-ic int8 with blocked dst that is byte-identical to nhwc
+--reset --dir=FWD_I --dt=u8:s8:u8 --stag=acdb --wtag=any --dtag=aBcd32b --attr-zero-points=src:common:1 mb4ic16ih32oc32oh16kh3sh2ph1
