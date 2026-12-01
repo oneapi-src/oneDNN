@@ -24,9 +24,9 @@
 namespace timer {
 
 double ms_now() {
-    auto timePointTmp
-            = std::chrono::high_resolution_clock::now().time_since_epoch();
-    return std::chrono::duration<double, std::milli>(timePointTmp).count();
+    return std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count();
 }
 
 #if !defined(BENCHDNN_USE_RDPMC) || defined(_WIN32)
