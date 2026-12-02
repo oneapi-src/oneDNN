@@ -46,6 +46,11 @@ struct KernelInfo {
 // Unrecognized keys are skipped; returns false if no kernel list was found.
 bool parseZeInfo(const char *text, size_t length, std::vector<KernelInfo> &kernels);
 
+// Gives `kernel` at least one barrier in .ze_info text. An added line keeps
+// the text length a multiple of 8. Returns false if the kernel or its
+// execution_env is missing.
+bool setZeInfoBarrierCount(std::string &zeInfo, const std::string &kernel);
+
 // Thread payload geometry, in GRF bytes relative to r0. `grfBytes` must be
 // supplied: .ze_info records grf_count, not the GRF width.
 uint32_t crossthreadBase(const KernelInfo &kernel, int grfBytes);
