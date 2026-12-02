@@ -222,9 +222,59 @@ static const uint8_t *alignmentFiller(ngen::HW hw) {
     return nullptr;
 }
 
+// Replaces the contents of section `s`, moving the sections and section table
+// that follow it.
+static void replaceSection(
+        std::vector<uint8_t> &binary, int s, const std::string &contents) {
+    auto fheader = fileHeader(binary);
+    auto sheaders = sectionHeaders(binary);
+    auto end = sheaders[s].offset + sheaders[s].size;
+    auto sizeAdjust = int64_t(contents.size()) - int64_t(sheaders[s].size);
+
+    std::vector<uint8_t> newBinary(binary.begin(),
+            binary.begin() + ptrdiff_t(sheaders[s].offset));
+    newBinary.insert(newBinary.end(), contents.begin(), contents.end());
+    newBinary.insert(
+            newBinary.end(), binary.begin() + ptrdiff_t(end), binary.end());
+
+    if (fheader.sectionTableOff >= end) {
+        fheader.sectionTableOff += sizeAdjust;
+        storeFileHeader(newBinary, fheader);
+    }
+    sheaders[s].size = contents.size();
+    for (int t = 0; t < fheader.sectionCount; t++)
+        if (t != s && sheaders[t].offset >= end)
+            sheaders[t].offset += sizeAdjust;
+    storeSectionHeaders(newBinary, sheaders);
+
+    std::swap(binary, newBinary);
+}
+
+// IGC sets barrier_count only for barriers it compiles itself, so a host
+// kernel whose own code has none needs it set for the microkernel's.
+static void setBarrierCount(
+        std::vector<uint8_t> &binary, const std::string &kernel) {
+    auto fheader = fileHeader(binary);
+    auto sheaders = sectionHeaders(binary);
+    for (int s = 0; s < fheader.sectionCount; s++) {
+        if (sheaders[s].type != SectionHeader::Type::ZeInfo) continue;
+        if (!sectionInBounds(binary, sheaders[s])) break;
+        auto *text = reinterpret_cast<const char *>(
+                binary.data() + sheaders[s].offset);
+        std::string original(text, size_t(sheaders[s].size));
+        auto zeInfo = original;
+        if (!setZeInfoBarrierCount(zeInfo, kernel)) break;
+        if (zeInfo != original) replaceSection(binary, s, zeInfo);
+        return;
+    }
+    throw std::runtime_error(
+            "Cannot set the barrier count of kernel " + kernel + " in .ze_info");
+}
+
 static void fuse(std::vector<uint8_t> &binary,
         const std::vector<uint8_t> &microkernel, long id,
-        const PayloadCheck *check, const uint8_t *filler) {
+        const PayloadCheck *check, const uint8_t *filler,
+        std::vector<std::string> &hosts) {
     auto base = binary.data();
     auto bytes = binary.size();
 
@@ -279,10 +329,11 @@ static void fuse(std::vector<uint8_t> &binary,
 
         if (!spliceStart || !spliceEnd) continue;
 
+        std::string host = sectionName(binary, textSectionID) + 6;
+        hosts.push_back(host);
+
         // Validate the argument placement against the selected base.
-        if (check)
-            checkPayload(*check,
-                    sectionName(binary, textSectionID) + 6);
+        if (check) checkPayload(*check, host.c_str());
 
         auto removeBytes = spliceEnd - spliceStart + 16;
 
@@ -339,7 +390,7 @@ static void fuse(std::vector<uint8_t> &binary,
         std::swap(binary, newBinary);
 
         // Tail-recurse to handle any further instances of this microkernel
-        fuse(binary, microkernel, id, check, filler);
+        fuse(binary, microkernel, id, check, filler, hosts);
         return;
     }
 }
@@ -418,9 +469,11 @@ bool fuse(std::vector<uint8_t> &binary, const char *source, int grfBytes) {
         s += sigilLen;
         char *after;
         long id = strtol(s, &after, 10);
-        uint32_t argumentBase = 0;
+        uint32_t argumentBase = 0, barrierCount = 0;
         if (*after == ':')
             argumentBase = uint32_t(strtoul(after + 1, &after, 10));
+        if (*after == ':')
+            barrierCount = uint32_t(strtoul(after + 1, &after, 10));
         microkernel.clear();
         for (s = after + 1; *s != '\n'; s += 2) {
             if (!s[0] || !s[1]) break;
@@ -428,8 +481,13 @@ bool fuse(std::vector<uint8_t> &binary, const char *source, int grfBytes) {
                     (toNybble(s[0]) << 4) | toNybble(s[1])));
         }
         PayloadCheck check {&kernels, argumentBase, grfBytes, &validated};
+        std::vector<std::string> hosts;
         fuse(binary, microkernel, id,
-                (haveLayout && argumentBase > 0) ? &check : nullptr, filler);
+                (haveLayout && argumentBase > 0) ? &check : nullptr, filler,
+                hosts);
+        if (barrierCount > 0)
+            for (auto &host : hosts)
+                setBarrierCount(binary, host);
     }
     stripIntermediateRepresentation(binary);
     return validated;
