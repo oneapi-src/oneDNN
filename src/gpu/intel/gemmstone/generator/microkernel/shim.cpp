@@ -709,8 +709,15 @@ std::string generateShim(const Package &package, HostLanguage language,
                 "DUMMY_DPAS_SRC(0,0)\\n\"\n";
     }
 
+    /* A microkernel with barriers needs IGC to compile the host kernel as
+       barrier-using, so the shim emits a placeholder barrier that never runs.
+       It goes after the patch region, not inside it: IGC may spill the
+       barrier's message header temp, and fusing deletes the whole region. */
     if (package.barrierCount == 1) {
-        shim << "            \"barrier\\n\"\n";
+        if (options.subgroupSize == 0)
+            throw std::runtime_error(
+                    "Subgroup size must be specified for microkernels with "
+                    "barriers.");
     } else if (package.barrierCount > 1) {
         // Named barriers -- TBD.
         // .kernel_attr NBarrierCnt=<...>
@@ -752,6 +759,18 @@ std::string generateShim(const Package &package, HostLanguage language,
     }
 
     shim << ");\n";
+
+    /* Placeholder barrier, behind a zero that IGC cannot fold. Inline vISA
+       and plain C keep it valid in every host language. */
+    if (package.barrierCount == 1) {
+        shim << "    {\n"
+                "        int barrier_guard;\n"
+                "        __asm__ volatile(\"mov (M1,"
+             << options.subgroupSize
+             << ") %0(0,0)<1> 0x0:d\" : \"=rw\"(barrier_guard));\n"
+                "        if (barrier_guard) __asm__ volatile(\"barrier\");\n"
+                "    }\n";
+    }
 
     /* Insert binary code in comment for fuser */
     const char hexChars[] = "0123456789abcdef";
