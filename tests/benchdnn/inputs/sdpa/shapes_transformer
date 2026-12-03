@@ -1,5 +1,4 @@
 # Transformer-derived SDPA shapes for manual / extended testing.
-# Shapes mirror configurations from tests/gtests/internals/test_sdpa.cpp.
 # Includes decode shapes (seq_q=1) that the GPU kernel may not yet support.
 # Format: Q_dims:K_dims:V_dims  (batch x heads x seq x head_dim)
 

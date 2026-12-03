@@ -26,7 +26,6 @@ list(APPEND TEST_SOURCES ${MAIN_SRC_GTEST})
 
 # Remove X64-specific tests
 if(NOT DNNL_TARGET_ARCH STREQUAL "X64" OR DNNL_CPU_RUNTIME STREQUAL "NONE")
-    list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_brgemm.cpp)
     list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_float8.cpp)
     list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_cpu_ir.cpp)
     list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_xbyak_no_exception.cpp)
@@ -56,12 +55,6 @@ register_exe(${TEST_EXE}_isa_compat
         "${MAIN_SRC_GTEST};${CMAKE_CURRENT_SOURCE_DIR}/test_isa_compat.cpp"
         "test" "dnnl_gtest")
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_isa_compat.cpp)
-
-# Register SDPA tests as a separate executable due to their runtime
-register_exe(${TEST_EXE}_sdpa
-        "${MAIN_SRC_GTEST};${CMAKE_CURRENT_SOURCE_DIR}/test_sdpa.cpp;${CMAKE_CURRENT_SOURCE_DIR}/test_utils.cpp"
-        "test" "dnnl_gtest")
-list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_sdpa.cpp)
 
 # Register separate-executable X64-only tests
 if(DNNL_TARGET_ARCH STREQUAL "X64" AND NOT DNNL_CPU_RUNTIME STREQUAL "NONE")
