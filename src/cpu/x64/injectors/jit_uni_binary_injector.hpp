@@ -300,10 +300,15 @@ public:
      * slice of rhs tensor for computations based on internally determined
      * broadcast strategy and information about stored data in particular vmm
      * described inside rhs_arg_params.
+     *
+     * A `rhs_dt_helper_vmm_idx` other than -1 is the helper vmm of this call,
+     * in place of the one in rhs_arg_static_params_t. It is not in `vmm_idxs`.
+     * The injector writes it and never saves it.
      */
     void compute_vector_range(const injector_utils::vmm_index_set_t &vmm_idxs,
             int rhs_arg_idx, const dnnl_post_ops::entry_t &post_op,
-            const rhs_arg_dynamic_params_t &rhs_arg_params) const;
+            const rhs_arg_dynamic_params_t &rhs_arg_params,
+            int rhs_dt_helper_vmm_idx = -1) const;
 
     /*
      * Generates code of binary post_op injected to host primitive. Applied to
@@ -372,7 +377,8 @@ private:
     void compute_vector_range_impl(
             const injector_utils::vmm_index_set_t &vmm_idxs, int rhs_arg_idx,
             const dnnl_post_ops::entry_t &post_op,
-            const rhs_arg_dynamic_params_t &rhs_arg_params) const;
+            const rhs_arg_dynamic_params_t &rhs_arg_params,
+            int rhs_dt_helper_vmm_idx) const;
     /*
      * Checks if the RHS of `post_op` is a single value that one vmm can hold
      * for all vectors, see preload_scalar_rhs.

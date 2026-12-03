@@ -57,8 +57,12 @@ public:
     // Computes `acc += scale * (prev - zp)` for each accumulator in `vmm_idxs`.
     // The per-accumulator destination address (register + element offset) and
     // tail flag come from `rhs_arg_params`, exactly as for binary post-ops.
+    // A `scratch_vmm_idx` other than -1 is the scratch of this call, in place
+    // of the one passed at construction. It is not in `vmm_idxs`. The injector
+    // writes it and never saves it.
     void compute_vector_range(const injector_utils::vmm_index_set_t &vmm_idxs,
-            const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params);
+            const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params,
+            int scratch_vmm_idx = -1);
 
     // Creates a table with the scale and zero-point constants used by
     // `compute_vector_range()`. Default values (scale == 1, zero-point == 0)

@@ -50,20 +50,23 @@ jit_uni_sum_injector_t<Vmm>::jit_uni_sum_injector_t(jit_generator_t *host,
 template <typename Vmm>
 void jit_uni_sum_injector_t<Vmm>::compute_vector_range(
         const injector_utils::vmm_index_set_t &vmm_idxs,
-        const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params) {
+        const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params,
+        int scratch_vmm_idx) {
 
     assert(binary_injector_ && "native sum needs the binary injector");
     if (vmm_idxs.empty()) return;
 
-    // If a user-provided scratch register happens to be one of the
-    // accumulators, pick a new free register.
+    // A scratch passed for the call is used as is. If a user-provided scratch
+    // register happens to be one of the accumulators, pick a new free register.
     const int max_idx = isa_num_vregs(isa_) - 1;
-    const int scratch = (int)scratch_vmm_idx_;
+    const bool scratch_passed = scratch_vmm_idx >= 0;
+    const int scratch
+            = scratch_passed ? scratch_vmm_idx : (int)scratch_vmm_idx_;
 
     int tmp_idx = scratch;
     bool scratch_changed = false;
 
-    if (vmm_idxs.find(scratch) != vmm_idxs.end()) {
+    if (!scratch_passed && vmm_idxs.find(scratch) != vmm_idxs.end()) {
         for (int idx = max_idx; idx >= 0; idx--) {
             if (vmm_idxs.find(idx) == vmm_idxs.end()) {
                 // Found a free register.
@@ -80,8 +83,10 @@ void jit_uni_sum_injector_t<Vmm>::compute_vector_range(
 
     // Preserve when the caller asked to or whenever we picked a new scratch.
     // The new scratch register is not the caller's designated scratch so its
-    // prior contents must be saved regardless of `preserve_scratch_vmm_`.
-    const bool preserve_tmp = preserve_scratch_vmm_ || scratch_changed;
+    // prior contents must be saved regardless of `preserve_scratch_vmm_`. A
+    // scratch passed for the call is never saved.
+    const bool preserve_tmp
+            = !scratch_passed && (preserve_scratch_vmm_ || scratch_changed);
     const injector_utils::conditional_register_preserve_guard_t tmp_guard {
             preserve_tmp, host_, {}, {Vmm(tmp_idx)}};
 
