@@ -149,9 +149,6 @@ struct quant_entry_t {
         return get_md(out_md, *base_md);
     }
 
-    // Note: keep the definition here to satisfy the
-    // `gtests/internals/test_comparison_operators` linking requirements which
-    // mandates bodies to be in the header file.
     bool operator==(const quant_entry_t &rhs) const {
         return mask_ == rhs.mask_ && data_type_ == rhs.data_type_
                 && group_ndims_ == rhs.group_ndims_

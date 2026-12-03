@@ -81,9 +81,7 @@ struct tile_config_t {
 // writes them without restoring them. The JIT post-ops injector is the one such
 // consumer today (see `postops_injector_t`). On AVX2* a mask is a vector
 // register, so `reserved_masks` is ignored there.
-//
-// Export for testing.
-reg_config_t DNNL_API make_reg_config(cpu_isa_t isa, int param_reg, int rsp_reg,
+reg_config_t make_reg_config(cpu_isa_t isa, int param_reg, int rsp_reg,
         const std::vector<int> &reserved_masks,
         const tile_config_t &tiles = {});
 

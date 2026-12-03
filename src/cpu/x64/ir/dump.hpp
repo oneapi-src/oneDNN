@@ -33,14 +33,10 @@ namespace x64 {
 namespace ir {
 
 // Returns true when `x64ir` token is found in `verbose_value`.
-//
-// Export for testing.
-bool DNNL_API has_x64ir_token(const std::string &verbose_value);
+bool has_x64ir_token(const std::string &verbose_value);
 
 // Returns a complete output for one kernel.
-//
-// Export for testing.
-std::string DNNL_API kernel_dump_str(const jit_generator_t &gen, const ir_t &ir,
+std::string kernel_dump_str(const jit_generator_t &gen, const ir_t &ir,
         const data_section_t &data, const reg_config_t &reg_cfg,
         const reg_alloc_result_t &alloc);
 
