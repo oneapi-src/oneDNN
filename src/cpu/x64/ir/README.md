@@ -110,9 +110,11 @@ step. They are omitted above for clarity.
   destination value, and the number of valid elements in the accumulators,
   anything from a scalar to a full register. Kernel generation collects the
   count of the partially filled accumulators from the table and passes it to
-  the injector, so a right-hand-side load stays within the valid elements. The
-  injector saves and restores its own registers and does not participate in IR
-  allocation.
+  the injector, so a right-hand-side load stays within the valid elements. An
+  operation can also write workspace vector registers, which the allocator
+  provides like any operand and the injector uses in place of the vector
+  registers it would borrow. The injector saves and restores the other
+  registers it borrows, which do not participate in IR allocation.
 
 ### Control and Data Flow
 

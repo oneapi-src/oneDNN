@@ -231,7 +231,8 @@ std::string hint_str(mem_hint_t hint) {
 // Returns the operands of an `inject_postops` op from its side-table entry:
 // the accumulators, then `base=` unless the base pointer is `none`, then
 // `off=` unless the offsets are empty, then `n_elems=`, then `rhs<i>=` for
-// each right-hand-side argument `i` in a register.
+// each right-hand-side argument `i` in a register, then `workspace=` unless
+// the workspace is empty.
 std::string postops_str(const ir_t &ir, const op_t &op, cpu_isa_t isa,
         const reg_alloc_result_t &alloc, const std::vector<temp_reg_t> *temps) {
     const auto &table = ir.inject_postops_args();
@@ -264,6 +265,15 @@ std::string postops_str(const ir_t &ir, const op_t &op, cpu_isa_t isa,
         if (args.preloaded_rhs[i] == vreg_t::none) continue;
         s += ", rhs" + std::to_string(i) + "="
                 + vreg_str(ir, args.preloaded_rhs[i], isa, alloc, temps);
+    }
+
+    if (!args.workspace.empty()) {
+        s += ", workspace=[";
+        for (size_t i = 0; i < args.workspace.size(); i++) {
+            if (i > 0) s += ", ";
+            s += vreg_str(ir, args.workspace[i], isa, alloc, temps);
+        }
+        s += "]";
     }
 
     return s;

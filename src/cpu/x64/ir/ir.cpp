@@ -296,7 +296,7 @@ void ir_t::tmma(vreg_t dst, vreg_t a, vreg_t b) {
 
 void ir_t::inject_postops(const std::vector<vreg_t> &acc, vreg_t base_ptr,
         const std::vector<dim_t> &out_byte_off, int n_elems,
-        const std::vector<vreg_t> &preloaded_rhs) {
+        const std::vector<vreg_t> &preloaded_rhs, bool use_workspace) {
     assert(n_elems > 0 && "inject_postops: no valid elements");
     inject_postops_args_t args;
     args.acc = acc;
@@ -304,6 +304,11 @@ void ir_t::inject_postops(const std::vector<vreg_t> &acc, vreg_t base_ptr,
     args.out_byte_off = out_byte_off;
     args.n_elems = n_elems;
     args.preloaded_rhs = preloaded_rhs;
+    if (use_workspace) {
+        for (int i = 0; i < n_inject_postops_workspace_vecs_; i++) {
+            args.workspace.push_back(new_vec(data_type::f32));
+        }
+    }
     inject_postops_args_.push_back(args);
 
     op_t op;
@@ -431,6 +436,8 @@ void ir_t::assert_innermost_if(int if_idx) const {
 //   and then overwrite it.
 // - vhreduce only writes its workspace (s0). The lowering overwrites the
 //   workspace before reading it, so its old value is never needed.
+// - inject_postops only writes its workspace, which the injector uses as
+//   scratch.
 // - A base register used for memory access counts as a read (use),
 //   unless it's a fixed parameter register.
 // - Control operations like loop_end both read and write the loop counter.
@@ -497,9 +504,9 @@ void ir_t::def_use(
             break;
         case op_kind_t::inject_postops: {
             // The injector transforms the accumulators in place (read and
-            // written) and reads the base pointer and the right-hand-side
-            // arguments in registers. Report them so liveness is correct across
-            // the op.
+            // written), reads the base pointer and the right-hand-side
+            // arguments in registers, and only writes the workspace. Report
+            // them so liveness is correct across the op.
             const auto &args = inject_postops_args_[(int)op.imm];
             for (vreg_t v : args.acc) {
                 u(v);
@@ -508,6 +515,9 @@ void ir_t::def_use(
             u(args.base_ptr);
             for (vreg_t v : args.preloaded_rhs) {
                 u(v);
+            }
+            for (vreg_t v : args.workspace) {
+                d(v);
             }
             break;
         }

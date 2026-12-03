@@ -323,6 +323,10 @@ struct vreg_info_t {
 //                   argument in the order of the argument array, `none` for
 //                   one the injector reads from memory. Empty when it reads
 //                   all of them
+//   workspace     - vecs the injector writes besides `acc`, as many as `ir_t`
+//                   was created with for an operation with `use_workspace`,
+//                   empty otherwise. Their values before and after the
+//                   operation are not needed
 //
 // `base_ptr` and `out_byte_off` are unused by an eltwise-only chain.
 struct inject_postops_args_t {
@@ -331,6 +335,7 @@ struct inject_postops_args_t {
     std::vector<dim_t> out_byte_off;
     int n_elems = 0;
     std::vector<vreg_t> preloaded_rhs;
+    std::vector<vreg_t> workspace;
 };
 
 // An `ir_t` is the operation list plus, for each virtual register, its info
@@ -351,6 +356,14 @@ struct inject_postops_args_t {
 #pragma warning(disable : 4251)
 #endif
 struct DNNL_API ir_t {
+    ir_t() = default;
+    // `n_inject_postops_workspace_vecs` is the number of workspace vecs of each
+    // `inject_postops` operation with `use_workspace`. It depends on the
+    // post-ops and the ISA, which the kernel knows when it creates the IR.
+    // Only the JIT post-ops injector needs it (see `postops_injector_t`).
+    explicit ir_t(int n_inject_postops_workspace_vecs)
+        : n_inject_postops_workspace_vecs_(n_inject_postops_workspace_vecs) {}
+
     const std::vector<vreg_info_t> &vreg_info() const { return vreg_info_; }
     const std::vector<op_t> &ops() const { return ops_; }
     const std::vector<inject_postops_args_t> &inject_postops_args() const {
@@ -430,10 +443,14 @@ struct DNNL_API ir_t {
     // Apply post-ops to `acc` in place. `base_ptr` and `out_byte_off` describe
     // where each accumulator lands in the output, `n_elems` how many of its
     // leading elements are valid, and `preloaded_rhs` which right-hand-side
-    // arguments are already in registers (see `inject_postops_args_t`).
+    // arguments are already in registers (see `inject_postops_args_t`). With
+    // `use_workspace`, the operation also writes as many workspace vecs as the
+    // IR was created with, which the injector takes instead of borrowing vec
+    // registers.
     void inject_postops(const std::vector<vreg_t> &acc, vreg_t base_ptr,
             const std::vector<dim_t> &out_byte_off, int n_elems,
-            const std::vector<vreg_t> &preloaded_rhs = {});
+            const std::vector<vreg_t> &preloaded_rhs = {},
+            bool use_workspace = false);
 
     // control flow
     // Pass the returned op index to `loop_end` to close the loop.
@@ -507,6 +524,9 @@ private:
     std::vector<op_t> ops_;
     // Arguments of each `inject_postops` operation.
     std::vector<inject_postops_args_t> inject_postops_args_;
+    // Number of workspace vecs of each `inject_postops` operation with
+    // `use_workspace`.
+    int n_inject_postops_workspace_vecs_ = 0;
     // Open loops and conditionals, innermost last. The builder calls use it to
     // check nesting, and `if_end` uses it to find the ifs that `else_if`
     // opened.

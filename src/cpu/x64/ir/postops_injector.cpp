@@ -70,6 +70,13 @@ bool matches_preloadable_rhs(
 
 } // namespace
 
+int n_inject_postops_workspace_vecs(cpu_isa_t isa, const post_ops_t &post_ops) {
+    // The eltwise static params of `postops_injector_t` keep the default
+    // `is_fwd`, true.
+    return injector::aux_vec_count(
+            post_ops, isa, /*is_fwd=*/true, injector::aux_vecs_t::all);
+}
+
 std::vector<vreg_t> preload_inject_postops_rhs(
         ir_t &ir, const postops_config_t &cfg, int max_regs) {
     static_assert(!use_exact_tail_scalar_bcast,
@@ -176,7 +183,8 @@ void postops_injector_t::init(jit_generator_t &gen) const {
 
 void postops_injector_t::inject(const std::vector<int> &acc_phys, int base_phys,
         const std::vector<dim_t> &out_byte_off, int n_elems,
-        const std::vector<int> &preloaded_rhs_phys) {
+        const std::vector<int> &preloaded_rhs_phys,
+        const std::vector<int> &workspace_phys) {
     // The binary injector uses each register of `preloaded_rhs_phys` for the
     // argument at its position, even where that argument has to be read from
     // memory.
@@ -188,15 +196,23 @@ void postops_injector_t::inject(const std::vector<int> &acc_phys, int base_phys,
     for (int idx : acc_phys)
         vmm_idxs.insert(idx);
 
+    // The post-ops injector checks their count and that no accumulator or
+    // argument is among them.
+    const injector_utils::vmm_index_set_t vmm_aux_indices(
+            workspace_phys.begin(), workspace_phys.end());
+
     if (!needs_rhs_args_) {
         // Chains without a binary, prelu or sum post-op have nothing to address
         // relative to the destination and no right-hand-side argument.
+        const binary_injector::rhs_arg_dynamic_params_t no_rhs_args;
         if (is_zmm_)
             cast2tgt<Xbyak::Zmm>(injector_.get())
-                    ->compute_vector_range(vmm_idxs);
+                    ->compute_vector_range(
+                            vmm_idxs, no_rhs_args, vmm_aux_indices);
         else
             cast2tgt<Xbyak::Ymm>(injector_.get())
-                    ->compute_vector_range(vmm_idxs);
+                    ->compute_vector_range(
+                            vmm_idxs, no_rhs_args, vmm_aux_indices);
         return;
     }
 
@@ -226,10 +242,10 @@ void postops_injector_t::inject(const std::vector<int> &acc_phys, int base_phys,
 
     if (is_zmm_)
         cast2tgt<Xbyak::Zmm>(injector_.get())
-                ->compute_vector_range(vmm_idxs, rhs_args);
+                ->compute_vector_range(vmm_idxs, rhs_args, vmm_aux_indices);
     else
         cast2tgt<Xbyak::Ymm>(injector_.get())
-                ->compute_vector_range(vmm_idxs, rhs_args);
+                ->compute_vector_range(vmm_idxs, rhs_args, vmm_aux_indices);
 }
 
 void postops_injector_t::maybe_prepare_table() {

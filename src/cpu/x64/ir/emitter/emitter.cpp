@@ -338,9 +338,16 @@ void emit(backend_t &be, const ir_t &ir, const reg_alloc_result_t &alloc,
                     preloaded_rhs_phys.push_back(
                             v == vreg_t::none ? -1 : vec_use(v));
                 }
+                // The workspace is only written, so it needs no reload or
+                // store.
+                std::vector<int> workspace_phys;
+                workspace_phys.reserve(args.workspace.size());
+                for (vreg_t v : args.workspace) {
+                    workspace_phys.push_back(reg_of(v));
+                }
                 JIT_ASSERT(postops && "inject_postops: missing injector");
                 postops->inject(acc_phys, base_phys, args.out_byte_off,
-                        args.n_elems, preloaded_rhs_phys);
+                        args.n_elems, preloaded_rhs_phys, workspace_phys);
                 for (size_t a = 0; a < args.acc.size(); a++)
                     if (spilled(args.acc[a]))
                         spill_store(args.acc[a], acc_phys[a]);

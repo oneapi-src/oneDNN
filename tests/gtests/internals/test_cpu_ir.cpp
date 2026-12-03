@@ -368,8 +368,9 @@ protected:
 
         // Create the post-ops injector and the callback the emitter uses to
         // lower the `inject_postops` op, the same as a real IR kernel's
-        // generate(). The injector saves and restores every register it borrows,
-        // so it takes no part in the IR register allocation.
+        // generate(). The injector saves and restores every register it borrows
+        // outside the workspace, so it takes no part in the IR register
+        // allocation.
         std::unique_ptr<postops_injector_t> injector;
         if (postops_cfg_.post_ops) {
             injector.reset(new postops_injector_t(*this, max_cpu_isa(),
@@ -630,11 +631,13 @@ TEST(IRBuilderTests, RejectsMalformedControlFlow) {
 // Validates the inject_postops builder and its liveness. The operation stores
 // its variable-length operands in a side table and keeps only the table index,
 // so the test checks that the side table holds exactly what the builder was
-// given. def_use must report each accumulator as read and written in place, and
-// the base pointer and each right-hand-side argument in a register as read, or
-// liveness across the injected post-ops would be wrong.
+// given. def_use must report each accumulator as read and written in place, the
+// base pointer and each right-hand-side argument in a register as read, and
+// each workspace vec as written only, or liveness across the injected post-ops
+// would be wrong.
 TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
-    ir_t ir;
+    constexpr int n_workspace = 2;
+    ir_t ir(n_workspace);
 
     const vreg_t base = ir.new_gpr();
     ir.load_param(base, 0);
@@ -651,8 +654,8 @@ TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
     for (int r = 0; r < n; r++)
         out_byte_off[r] = r * (dim_t)sizeof(float);
 
-    ir.inject_postops(
-            acc, base, out_byte_off, /*n_elems=*/1, /*preloaded_rhs=*/ {rhs});
+    ir.inject_postops(acc, base, out_byte_off, /*n_elems=*/1,
+            /*preloaded_rhs=*/ {rhs}, /*use_workspace=*/true);
 
     const int idx = find_op(ir, op_kind_t::inject_postops);
     ASSERT_NE(idx, -1);
@@ -666,9 +669,10 @@ TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
     EXPECT_EQ(args.out_byte_off, out_byte_off);
     EXPECT_EQ(args.n_elems, 1);
     EXPECT_EQ(args.preloaded_rhs, std::vector<vreg_t> {rhs});
+    ASSERT_EQ(args.workspace.size(), (size_t)n_workspace);
 
-    // def_use reports every accumulator as read and written, and the base
-    // pointer and the argument as read.
+    // def_use reports every accumulator as read and written, the base pointer
+    // and the argument as read, and the workspace as written.
     std::vector<int> defs, uses;
     ir.def_use(ir.ops()[idx], defs, uses);
 
@@ -680,6 +684,11 @@ TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
     }
     EXPECT_NE(std::find(uses.begin(), uses.end(), (int)base), uses.end());
     EXPECT_NE(std::find(uses.begin(), uses.end(), (int)rhs), uses.end());
+    for (vreg_t v : args.workspace) {
+        EXPECT_EQ(ir.vreg_info()[(int)v].kind, reg_kind_t::vec);
+        EXPECT_NE(std::find(defs.begin(), defs.end(), (int)v), defs.end());
+        EXPECT_EQ(std::find(uses.begin(), uses.end(), (int)v), uses.end());
+    }
 }
 
 // Register config tests
@@ -1632,38 +1641,18 @@ TEST(IntegrationTests, BinaryPostOpsAddPerElementAndMultiplyByScalarRhs) {
 // second run with a vec file of two spills the live values, so they stay in
 // their stack slots while the injector runs and come back through temps. The
 // accumulators outweigh them and keep their registers.
+//
+// Two more runs give the operation its workspace. With the full vec file, the
+// workspace takes the registers of live values, which spill. With a vec file
+// of the accumulators and the workspace, every live value spills. The injector
+// does not save the workspace, so a live value left in a workspace register
+// would be lost.
 TEST(IntegrationTests, InjectPostopsWorksWithAnyRegisterLayout) {
     SKIP_IF_NO_AVX2();
 
     const int n_live = isa_num_vregs(test_isa()) - 2;
     const dim_t vlen = simd_w() * (dim_t)sizeof(float);
     const auto f32 = data_type::f32;
-
-    // The allocator hands out vec registers in index order, so defining the
-    // vectors in this order produces the layout.
-    ir_t ir;
-    const vreg_t c_ptr = ir.new_gpr();
-    ir.load_param(c_ptr, offsetof(binary_args_t, c));
-    const vreg_t a_ptr = ir.new_gpr();
-    ir.load_param(a_ptr, offsetof(binary_args_t, a));
-    const vreg_t live_ptr = ir.new_gpr();
-    ir.load_param(live_ptr, offsetof(binary_args_t, b));
-
-    std::vector<vreg_t> acc(2, vreg_t::none), live(n_live, vreg_t::none);
-    acc[0] = ir.new_vec(f32);
-    ir.vload(acc[0], a_ptr, 0, f32);
-    for (int i = 0; i < n_live; i++) {
-        live[i] = ir.new_vec(f32);
-        ir.vload(live[i], live_ptr, i * vlen, f32);
-    }
-    acc[1] = ir.new_vec(f32);
-    ir.vload(acc[1], a_ptr, vlen, f32);
-
-    ir.inject_postops(acc, c_ptr, {0, vlen}, simd_w());
-    for (int r = 0; r < 2; r++)
-        ir.vstore(c_ptr, r * vlen, acc[r], f32);
-    for (int i = 0; i < n_live; i++)
-        ir.vstore(c_ptr, (2 + i) * vlen, live[i], f32);
 
     using dt = dnnl::memory::data_type;
     using tag = dnnl::memory::format_tag;
@@ -1674,6 +1663,39 @@ TEST(IntegrationTests, InjectPostopsWorksWithAnyRegisterLayout) {
     po.append_binary(dnnl::algorithm::binary_ge, dst_desc);
     po.append_binary(dnnl::algorithm::binary_add, s8_desc);
     po.append_sum();
+
+    const int n_workspace
+            = n_inject_postops_workspace_vecs(test_isa(), *po.get());
+
+    // The allocator hands out vec registers in index order, so defining the
+    // vectors in this order produces the layout.
+    const auto build_ir = [&](bool use_workspace) {
+        ir_t ir(n_workspace);
+        const vreg_t c_ptr = ir.new_gpr();
+        ir.load_param(c_ptr, offsetof(binary_args_t, c));
+        const vreg_t a_ptr = ir.new_gpr();
+        ir.load_param(a_ptr, offsetof(binary_args_t, a));
+        const vreg_t live_ptr = ir.new_gpr();
+        ir.load_param(live_ptr, offsetof(binary_args_t, b));
+
+        std::vector<vreg_t> acc(2, vreg_t::none), live(n_live, vreg_t::none);
+        acc[0] = ir.new_vec(f32);
+        ir.vload(acc[0], a_ptr, 0, f32);
+        for (int i = 0; i < n_live; i++) {
+            live[i] = ir.new_vec(f32);
+            ir.vload(live[i], live_ptr, i * vlen, f32);
+        }
+        acc[1] = ir.new_vec(f32);
+        ir.vload(acc[1], a_ptr, vlen, f32);
+
+        ir.inject_postops(acc, c_ptr, {0, vlen}, simd_w(),
+                /*preloaded_rhs=*/ {}, use_workspace);
+        for (int r = 0; r < 2; r++)
+            ir.vstore(c_ptr, r * vlen, acc[r], f32);
+        for (int i = 0; i < n_live; i++)
+            ir.vstore(c_ptr, (2 + i) * vlen, live[i], f32);
+        return ir;
+    };
 
     ir_kernel_t::postops_cfg_t cfg;
     cfg.post_ops = po.get();
@@ -1693,9 +1715,18 @@ TEST(IntegrationTests, InjectPostopsWorksWithAnyRegisterLayout) {
         live_data[i] = (float)i;
     const void *rhs[2] = {ge_rhs.data(), add_rhs.data()};
 
+    const ir_t ir = build_ir(/*use_workspace=*/false);
+    const ir_t ir_workspace = build_ir(/*use_workspace=*/true);
     ir_kernel_t full(ir), spilling(ir, /*vec_regs_limit=*/2);
-    for (ir_kernel_t *kern : {&full, &spilling}) {
-        SCOPED_TRACE(kern == &full ? "full vec file" : "vec file of two");
+    ir_kernel_t workspace_full(ir_workspace),
+            workspace_spilling(ir_workspace, 2 + n_workspace);
+    const std::vector<std::pair<ir_kernel_t *, const char *>> kernels {
+            {&full, "full vec file"}, {&spilling, "vec file of two"},
+            {&workspace_full, "workspace, full vec file"},
+            {&workspace_spilling, "workspace, vec file of acc and workspace"}};
+    for (const auto &k : kernels) {
+        ir_kernel_t *kern = k.first;
+        SCOPED_TRACE(k.second);
         kern->set_gpr_pool({Xbyak::Operand::R14, Xbyak::Operand::RAX,
                 Xbyak::Operand::RDX, Xbyak::Operand::RBX});
         kern->set_postops(cfg);
@@ -1717,6 +1748,8 @@ TEST(IntegrationTests, InjectPostopsWorksWithAnyRegisterLayout) {
     }
     EXPECT_FALSE(full.spilled());
     EXPECT_TRUE(spilling.spilled());
+    EXPECT_TRUE(workspace_full.spilled());
+    EXPECT_TRUE(workspace_spilling.spilled());
 }
 
 // Arguments of the tile kernel below.
