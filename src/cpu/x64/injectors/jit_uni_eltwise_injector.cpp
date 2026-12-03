@@ -65,7 +65,7 @@ using namespace Xbyak;
 
 template <typename Wmm>
 int jit_uni_eltwise_injector_t<Wmm>::get_stack_vmm_space() {
-    return (save_state_ * preserve_vmm_ * n_vregs_to_preserve_
+    return (save_vmm_aux_ * n_vregs_to_preserve_
                    + op_vecs_count(isa_, alg_, is_fwd_))
             * vlen_;
 }
@@ -80,6 +80,9 @@ void jit_uni_eltwise_injector_t<Wmm>::injector_preamble(
     // Mask register is a Vmm register on AVX2 and below. It qualifies as an
     // additional register to preserve.
     need_vmm_mask_register_ = need_mask_register(isa_, alg_, is_fwd_, alpha_);
+
+    // The vmms a call passes hold no value the caller needs.
+    save_vmm_aux_ = save_state_ && preserve_vmm_ && vmm_aux_indices.empty();
 
     n_vregs_preserved_ = 0;
     assert(IMPLICATION(!vmm_aux_indices.empty(),
@@ -208,10 +211,7 @@ void jit_uni_eltwise_injector_t<Wmm>::injector_preamble(
     }
 
     if (save_state_) {
-        if (preserve_vmm_) {
-            // External indices imply no vmm preservation happens.
-            assert(vmm_aux_indices.empty());
-
+        if (save_vmm_aux_) {
             if (need_vmm_mask_register_) {
                 int i = 0;
                 h->uni_vmovups(h->ptr[reg_vmm_stack_ptr_ + i * vlen_],
@@ -277,7 +277,7 @@ void jit_uni_eltwise_injector_t<Wmm>::injector_postamble() {
     using namespace Xbyak::util;
     const int stack_vmm_space = get_stack_vmm_space();
 
-    if (save_state_ && preserve_vmm_) {
+    if (save_vmm_aux_) {
         for (int i = need_vmm_mask_register_; i < n_vregs_preserved_; ++i)
             h->uni_vmovups(
                     Vmm(preserved_vmm_indices_[i - need_vmm_mask_register_]),

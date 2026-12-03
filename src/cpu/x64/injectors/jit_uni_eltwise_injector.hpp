@@ -135,6 +135,12 @@ struct jit_uni_eltwise_injector_t {
                   eltwise.beta, eltwise.scale, dt, save_state, p_table, k_mask,
                   is_fwd, use_dst, preserve_vmm, preserve_p_table) {}
 
+    // Applies the algorithm to a range, a set, or one vmm.
+    //
+    // A non-empty `vmm_aux_indices` holds the auxiliary vmms,
+    // `aux_vecs_count()` of them, and the algorithm is applied to none of
+    // them. The injector writes them and never saves them. Otherwise it picks
+    // them itself and saves them as `save_state` and `preserve_vmm` say.
     void compute_vector_range(int start_compute_idx, int end_compute_idx,
             const injector_utils::vmm_index_set_t &vmm_aux_indices = {});
     void compute_vector_range(
@@ -198,6 +204,10 @@ private:
 
     const int n_vregs_to_preserve_;
     int n_vregs_preserved_ = 0;
+    // Whether the current call saves its auxiliary vmms on the stack and
+    // `injector_postamble()` restores them. `injector_preamble()` sets it when
+    // `save_state_` and `preserve_vmm_` are set and the call picks its vmms.
+    bool save_vmm_aux_ = false;
     bool need_vmm_mask_register_ = false;
     // Default initialization will put zeros. Putting any value to trigger a
     // potential error to Xbyak is not working as Xbyak cycles vmm indices
