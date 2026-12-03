@@ -36,8 +36,8 @@
 
 # Tests
 /tests/benchdnn/inputs/ @uxlfoundation/onednn-maintain @uxlfoundation/onednn-arch
-## Special case of internal tests
-/tests/gtests/internals/test_cpu_ir.cpp @uxlfoundation/onednn-arch @uxlfoundation/onednn-cpu-x64
+## Unit tests
+/tests/gtests/unit/cpu/x64/ @uxlfoundation/onednn-cpu-x64
 
 # Documentation
 *.md  @uxlfoundation/onednn-doc

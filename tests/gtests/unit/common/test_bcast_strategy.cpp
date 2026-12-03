@@ -15,7 +15,7 @@
 *******************************************************************************/
 
 #include "dnnl_test_common.hpp"
-#include "src/common/broadcast_strategy.cpp"
+#include "src/common/broadcast_strategy.hpp"
 #include "gtest/gtest.h"
 
 #include "oneapi/dnnl/dnnl.hpp"

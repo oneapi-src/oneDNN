@@ -268,7 +268,7 @@ and the lowering logic. Changes to either must keep them in sync.
 ## Tests
 
 The IR, allocator, and emitter have dedicated unit tests
-(`test_internals_cpu_ir`). IR-based kernels are also tested through benchdnn.
+(`test_unit_cpu_x64_ir`). IR-based kernels are also tested through benchdnn.
 
 ## Debug Output
 

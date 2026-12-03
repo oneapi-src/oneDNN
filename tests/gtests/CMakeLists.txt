@@ -175,7 +175,6 @@ endif()
 # Tests that don't support '--engine' parameter
 set_source_files_properties(
             test_cross_engine_reorder.cpp
-            test_comparison_operators.cpp
             test_isa_compat.cpp
             PROPERTIES NO_ENGINE_PARAM true)
 
@@ -256,7 +255,7 @@ endforeach()
 
 if(NOT DNNL_ENABLE_STACK_CHECKER)
     add_subdirectory(api)
-    add_subdirectory(internals)
+    add_subdirectory(unit)
 
     if(NOT DNNL_CPU_RUNTIME STREQUAL "NONE")
         add_subdirectory(regression)
