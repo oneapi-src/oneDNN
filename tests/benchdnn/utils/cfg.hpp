@@ -18,12 +18,16 @@
 #define UTILS_CFG_HPP
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <unordered_map>
 
 #include "oneapi/dnnl/dnnl_types.h"
 
 #include "common.hpp"
+#include "dnn_types.hpp"
+
+#include "utils/fill.hpp"
 
 class data_type_hash_t {
 public:
@@ -131,6 +135,20 @@ struct base_cfg_t {
         return swap_dt ? get_dt(dk) : dnnl_data_type_undef;
     }
 
+    // Returns fill configs for grouped scales keyed by the scales execution
+    // argument to be consumed by `init_ref_memory_args_default_case`.
+    std::unordered_map<int, fill_cfg_t> get_scales_fill_cfg_map() const {
+        std::unordered_map<int, fill_cfg_t> fill_cfg_map;
+        for (const auto &e : scales_cfg_) {
+            std::vector<float> scales_set;
+            for (int exp = e.second.min_exp; exp <= e.second.max_exp; exp++)
+                scales_set.push_back(std::ldexp(1.f, exp));
+            fill_cfg_map.emplace(DNNL_ARG_ATTR_SCALES | e.first,
+                    fill_cfg_t(scales_set, "scales"));
+        }
+        return fill_cfg_map;
+    }
+
     // This type allows to differentiate density in filling functions by certain
     // criteria. Members used in each driver may be different.
     struct density_args_t {
@@ -152,7 +170,21 @@ protected:
     base_cfg_t() = default;
     base_cfg_t(dnnl_accumulation_mode_t acc_mode) : acc_mode_(acc_mode) {}
 
+    // Scales that are not default, single-element or dynamic are filled with
+    // powers of two from the [2^min_exp; 2^max_exp] window. Exponents are kept
+    // instead of values as `int` can't represent fractions. The default window
+    // of {1/16, 1/8, 1/4} keeps products with grouped values exact.
+    struct scales_cfg_t {
+        dnnl_data_type_t dt = dnnl_f32;
+        // Range adjustments must check it as other scales ignore the window
+        // and wouldn't compensate a shift.
+        bool is_filled_from_cfg = false;
+        int min_exp = -4;
+        int max_exp = -2;
+    };
+
     std::unordered_map<data_kind_t, cfg_entry_t, data_kind_hash_t> cfg_entry_;
+    std::unordered_map<int, scales_cfg_t> scales_cfg_;
     data_kind_t output_data_kind_ = DST; // Assume FWD by default.
     dnnl_accumulation_mode_t acc_mode_ = dnnl_accumulation_mode_strict;
 
@@ -244,6 +276,19 @@ protected:
         cfg_entry_.at(dk).set_range_max(new_value);
     }
 
+    // Must be called before `adjust_ranges()` for the scales adjustments to
+    // take effect.
+    void init_scales_cfg(const attr_t &attr) {
+        for (const auto &s : attr.scales.scales) {
+            const auto &e = s.second;
+            scales_cfg_t c;
+            c.dt = e.dt;
+            c.is_filled_from_cfg
+                    = !e.is_def() && !e.has_single_element() && !e.is_dynamic();
+            scales_cfg_.emplace(s.first, c);
+        }
+    }
+
     void print_fill_cfg_verbose(
             const std::vector<data_kind_t> &kinds = {SRC, WEI, DST}) const {
         constexpr int verbose_level = 6;
@@ -254,6 +299,13 @@ protected:
             s += " " + std::string(data_kind2str(k)) + "_" + dt2str(get_dt(k))
                     + "=[" + std::to_string(get_range_min(k)) + ";"
                     + std::to_string(get_range_max(k)) + "];";
+        }
+        for (const auto &e : scales_cfg_) {
+            if (!e.second.is_filled_from_cfg) continue;
+            s += " " + std::string(data_kind2str(exec_arg2data_kind(e.first)))
+                    + "_SCALES_" + dt2str(e.second.dt) + "=[2^"
+                    + std::to_string(e.second.min_exp) + ";2^"
+                    + std::to_string(e.second.max_exp) + "];";
         }
         BENCHDNN_PRINT(verbose_level, "%s\n", s.c_str());
     }
@@ -319,6 +371,32 @@ protected:
         }
     }
 
+    // e8m0 scales cover the f32 range. Move SRC and WEI scales out of the f16
+    // range in opposite directions to catch implementations applying them in
+    // f16, which overflows or underflows. Products of SRC and WEI scales, and
+    // the output, stay the same.
+    // The shift is coherent per argument rather than random per element, as
+    // mixing 2^48 and 2^-48 terms in a single sum would overflow narrow
+    // output data types.
+    void adjust_ranges_for_e8m0_scales() {
+        const auto src_it = scales_cfg_.find(DNNL_ARG_SRC);
+        const auto wei_it = scales_cfg_.find(DNNL_ARG_WEIGHTS);
+        if (src_it == scales_cfg_.end() || wei_it == scales_cfg_.end()) return;
+
+        auto &src = (*src_it).second;
+        auto &wei = (*wei_it).second;
+        const bool is_e8m0_filled_from_cfg = src.is_filled_from_cfg
+                && src.dt == dnnl_e8m0 && wei.is_filled_from_cfg
+                && wei.dt == dnnl_e8m0;
+        if (!is_e8m0_filled_from_cfg) return;
+
+        constexpr int shift = 24;
+        src.min_exp += shift;
+        src.max_exp += shift;
+        wei.min_exp -= shift;
+        wei.max_exp -= shift;
+    }
+
     // A collection of functions that adjust data filling ranges to fit
     // numerical properties or requested data types.
     void adjust_ranges() {
@@ -326,6 +404,7 @@ protected:
         adjust_ranges_for_s8s8();
         adjust_ranges_for_u8u8();
         adjust_ranges_for_safe_n_acc();
+        adjust_ranges_for_e8m0_scales();
     }
 };
 

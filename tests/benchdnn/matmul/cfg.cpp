@@ -28,6 +28,7 @@ cfg_t::cfg_t(const prb_t *prb, const std::vector<data_kind_t> &kinds)
                         kind, orig_data_type, data_type, get_cfg_map(kind)});
     }
 
+    init_scales_cfg(prb->attr);
     adjust_ranges();
     print_fill_cfg_verbose();
 }

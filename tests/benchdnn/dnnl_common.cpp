@@ -1905,8 +1905,14 @@ int init_ref_memory_args_default_case(int exec_arg, dnn_mem_t &mem,
         }
     } else if (is_scales_arg) {
         int local_exec_arg = exec_arg ^ DNNL_ARG_ATTR_SCALES;
-        TIME_FILL(SAFE(
-                fill_scales(attr, local_exec_arg, mem, ref_mem, res), WARN));
+        // Scales are keyed by the full `exec_arg` as local args collide with
+        // post-op keys, e.g., `DNNL_ARG_WEIGHTS` for prelu.
+        const auto it = fill_cfg_map.find(exec_arg);
+        const fill_cfg_t *scales_fill_cfg
+                = it != fill_cfg_map.end() ? &(*it).second : nullptr;
+        TIME_FILL(SAFE(fill_scales(attr, local_exec_arg, mem, ref_mem, res,
+                               scales_fill_cfg),
+                WARN));
     } else if (is_zero_point_arg) {
         int local_exec_arg = exec_arg ^ DNNL_ARG_ATTR_ZERO_POINTS;
         TIME_FILL(

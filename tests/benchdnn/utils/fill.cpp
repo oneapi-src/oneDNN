@@ -136,13 +136,13 @@ const fill_cfg_t &get_perf_fill_cfg(dnnl_data_type_t dt) {
 }
 
 int fill_scales(const attr_t &attr, int arg, dnn_mem_t &mem_dt,
-        dnn_mem_t &mem_fp, res_t *res) {
+        dnn_mem_t &mem_fp, res_t *res, const fill_cfg_t *fill_cfg) {
     const auto &e = attr.scales.get(arg);
-    return fill_scales(e, mem_dt, mem_fp, res);
+    return fill_scales(e, mem_dt, mem_fp, res, fill_cfg);
 }
 
 int fill_scales(const attr_t::arg_scales_t::entry_t &e, dnn_mem_t &mem_dt,
-        dnn_mem_t &mem_fp, res_t *res) {
+        dnn_mem_t &mem_fp, res_t *res, const fill_cfg_t *fill_cfg) {
     const auto nelems = mem_fp.nelems();
     if (nelems == 0) return OK;
 
@@ -161,8 +161,11 @@ int fill_scales(const attr_t::arg_scales_t::entry_t &e, dnn_mem_t &mem_dt,
         // 1/16, 1/8 and 1/4 to properly work with grouped scaling.
         // Full density as zero scales are prohibited.
         static const std::vector<float> scales_set {0.0625f, 0.125f, 0.25f};
-        fill_cfg_t fill_cfg(scales_set, /* density = */ 1.f, "scales");
-        SAFE(fill_random_real(mem_dt, mem_fp, res, fill_cfg), WARN);
+        const fill_cfg_t def_fill_cfg(
+                scales_set, /* density = */ 1.f, "scales");
+        SAFE(fill_random_real(
+                     mem_dt, mem_fp, res, fill_cfg ? *fill_cfg : def_fill_cfg),
+                WARN);
     }
 
     return OK;
