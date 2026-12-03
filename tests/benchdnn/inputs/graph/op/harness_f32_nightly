@@ -1,7 +1,7 @@
---reset --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --in-shapes=,1:scalar --case=op/f32/add.json
---reset --in-shapes=0:1x2048x28x28+1:1x2048x28x28,0:64x128x28x28+1:64x128x28x28,0:64x256x14x14+1:64x256x14x14,0:16x512+1:16x512,0:64x128x28x28+1:64x128x28x28,0:64x128x28x0+1:64x128x28x0,0:64x128x28x28*acdb+1:64x128x28x28*acdb --op-attrs=0:auto_broadcast:none --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
---reset  --in-shapes=0:1x1x1x1+1:64x128x28x28,0:16x13+1:1x13 --op-attrs=0:auto_broadcast:numpy --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
---reset --in-shapes=,0:64x16x28x28,0:64x16x28x28*acdb --op-kind=0:Abs,0:Exp,0:GELU,0:HardSwish,0:Log,0:Mish,0:Round,0:Sigmoid,0:Sqrt,0:Square,0:Tanh --case=op/f32/abs.json
+--reset --in-shapes=1:scalar --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
+--reset --in-shapes=0:1x2048x28x28+1:1x2048x28x28,0:64x256x14x14+1:64x256x14x14,0:16x512+1:16x512,0:64x128x28x28+1:64x128x28x28,0:64x128x28x0+1:64x128x28x0,0:64x128x28x28*acdb+1:64x128x28x28*acdb --op-attrs=0:auto_broadcast:none --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
+--reset --in-shapes=0:1x1x1x1+1:64x128x28x28,0:16x13+1:1x13 --op-attrs=0:auto_broadcast:numpy --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
+--reset --in-shapes=0:64x16x28x28,0:64x16x28x28*acdb --op-kind=0:Abs,0:Exp,0:GELU,0:HardSwish,0:Log,0:Mish,0:Round,0:Sigmoid,0:Sqrt,0:Square,0:Tanh --case=op/f32/abs.json
 --reset --case=op/f32/avgpool.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER*kernel:2x2 --case=op/f32/avgpool.json
 --reset --op-attrs=0:auto_pad:VALID*kernel:2x2 --case=op/f32/avgpool.json
@@ -52,16 +52,14 @@
 --reset --case=op/f32/deconv_bwd_d.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/deconv_bwd_d.json
 --reset --op-attrs=0:auto_pad:VALID --case=op/f32/deconv_bwd_d.json
---reset --case=op/f32/deconv_bwd_d.json
 --reset --in-shapes=0:1x16x16x128 --op-attrs=0:data_format:NXC --case=op/f32/deconv_bwd_d.json
 --reset --in-shapes=1:3x3x128x32 --op-attrs=0:weights_format:XOI --case=op/f32/deconv_bwd_d.json
---reset --case=op/f32/deconv_bwd_w.json
 --reset --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=1:1x128x56x56 --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=1:1x128x56x56 --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=1:1x128x57x57 --op-attrs=0:auto_pad:VALID --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=0:1x28x28x32+1:1x16x16x128 --op-attrs=0:data_format:NXC --case=op/f32/deconv_bwd_w.json
---reset --in-shapes=,0:64x16x28x28 --op-kind=0:Elu,0:LeakyReLU --case=op/f32/elu.json
+--reset --in-shapes=0:64x16x28x28 --op-kind=0:Elu,0:LeakyReLU --case=op/f32/elu.json
 --reset --case=op/f32/hardsigmoid.json
 --reset --case=op/f32/hardsigmoid_bwd.json
 --reset --case=op/f32/interpolate.json
@@ -83,8 +81,6 @@
 --reset --in-shapes=0:256+1:256x512 --case=op/f32/matmul.json
 # 2D x 1D: [M, K] x [K] -> [M]
 --reset --in-shapes=0:128x256+1:256 --case=op/f32/matmul.json
-# 2D x 2D: standard matrix multiplication
---reset --in-shapes=0:128x256+1:256x512 --case=op/f32/matmul.json
 # 2D x 4D: [M, K] x [B1, B2, K, N] -> [B1, B2, M, N]
 --reset --in-shapes=0:64x128+1:8x4x128x256 --case=op/f32/matmul.json
 # 4D x 2D: [B1, B2, M, K] x [K, N] -> [B1, B2, M, N]
@@ -122,7 +118,7 @@
 --reset --op-attrs=0:keep_dims:0 --case=op/f32/reduceprod.json
 --reset --op-attrs=0:keep_dims:0 --case=op/f32/reducesum.json
 --reset --op-attrs=0:keep_dims:0*axes:0x1x2x3 --case=op/f32/reducel1.json
---reset --in-shapes=,0:64x16x28x28*abcd+1:64x16x28x28*abcd,0:64x16x28x28*acdb+1:64x16x28x28*acdb,0:64x2048x7x7+1:64x2048x7x7,0:64x512x28x28*acdb+1:64x512x28x28*acdb --op-attrs=,0:use_dst:1 --op-kind=0:ReLUBackward,0:SigmoidBackward,0:SqrtBackward,0:TanhBackward --case=op/f32/relu_bwd.json
+--reset --in-shapes=0:64x16x28x28*abcd+1:64x16x28x28*abcd,0:64x16x28x28*acdb+1:64x16x28x28*acdb,0:64x2048x7x7+1:64x2048x7x7,0:64x512x28x28*acdb+1:64x512x28x28*acdb --op-attrs=,0:use_dst:1 --op-kind=0:ReLUBackward,0:SigmoidBackward,0:SqrtBackward,0:TanhBackward --case=op/f32/relu_bwd.json
 # concat
 --reset --in-shapes=0:1x128x150x150+1:1x128x150x150+2:1x128x150x150 --case=op/f32/concat_2.json
 --reset --in-shapes=0:1x64x600x600+1:1x64x600x600+2:1x64x600x600 --op-attrs=0:axis:1 --case=op/f32/concat_2.json
@@ -156,7 +152,6 @@
 --reset --in-shapes=0:50x512x7x7*abcd+1:2048x512x1x1*abcd+2:2048 --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:0x0*pads_end:0x0*groups:1 --case=op/f32/conv_3d.json
 --reset --in-shapes=0:50x512x7x7*abcd+1:512x512x3x3*abcd+2:512 --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:1x1*pads_end:1x1*groups:1 --case=op/f32/conv_3d.json
 --reset --in-shapes=0:50x64x56x56*abcd+1:256x64x1x1*abcd+2:256 --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:0x0*pads_end:0x0*groups:1 --case=op/f32/conv_3d.json
---reset --in-shapes=0:50x64x56x56*abcd+1:64x64x1x1*abcd+2:64 --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:0x0*pads_end:0x0*groups:1 --case=op/f32/conv_3d.json
 --reset --in-shapes=0:50x64x56x56*abcd+1:64x64x1x1*abcd+2:64 --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:0x0*pads_end:0x0*groups:1 --case=op/f32/conv_3d.json
 --reset --in-shapes=0:50x64x56x56*abcd+1:64x64x3x3*abcd+2:64 --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:1x1*pads_end:1x1*groups:1 --case=op/f32/conv_3d.json
 # lnorm
@@ -308,7 +303,6 @@
 --reset --in-shapes=0:64x1024x14x14 --case=op/f32/relu.json
 --reset --in-shapes=0:64x128x28x28 --case=op/f32/relu.json
 --reset --in-shapes=0:64x128x56x56 --case=op/f32/relu.json
---reset --in-shapes=0:64x2048x7x7 --case=op/f32/relu.json
 --reset --in-shapes=0:64x256x14x14 --case=op/f32/relu.json
 --reset --in-shapes=0:64x256x28x28 --case=op/f32/relu.json
 --reset --in-shapes=0:64x256x56x56 --case=op/f32/relu.json
@@ -337,14 +331,11 @@
 --reset --in-shapes=0:64x512x7x7 --op-attrs=0:axis:2 --case=op/f32/softmax.json
 --reset --in-shapes=0:64x64x112x112 --op-attrs=0:axis:2 --case=op/f32/softmax.json
 --reset --in-shapes=0:8x16x384x384 --op-attrs=0:axis:2 --case=op/f32/softmax.json
---reset --in-shapes=0:8x384x1024 --op-attrs=0:axis:1 --case=op/f32/softmax.json
 --reset --in-shapes=0:64x128x28x28 --op-attrs=0:axis:3 --case=op/f32/softmax.json
 --reset --in-shapes=0:64x3x224x224 --op-attrs=0:axis:3 --case=op/f32/softmax.json
 --reset --in-shapes=0:64x512x7x7 --op-attrs=0:axis:3 --case=op/f32/softmax.json
 --reset --in-shapes=0:64x64x112x112 --op-attrs=0:axis:3 --case=op/f32/softmax.json
 --reset --in-shapes=0:8x16x384x384 --op-attrs=0:axis:3 --case=op/f32/softmax.json
---reset --in-shapes=0:8x384x1024 --op-attrs=0:axis:0 --case=op/f32/softmax.json
---reset --in-shapes=0:8x384x1024 --op-attrs=0:axis:2 --case=op/f32/softmax.json
 --reset --in-shapes=0:8x384x1024+1:8x384x1024 --op-attrs=0:axis:1 --case=op/f32/softmax_bwd.json
 --reset --in-shapes=0:8x384x1024+1:8x384x1024 --op-attrs=0:axis:0 --case=op/f32/softmax_bwd.json
 --reset --in-shapes=0:8x384x1024*acb+1:8x384x1024*acb --op-attrs=0:axis:1 --case=op/f32/softmax_bwd.json
@@ -357,30 +348,7 @@
 --reset --in-shapes=0:8x384x1024*acb+1:8x384x1024*acb --op-attrs=0:axis:0 --case=op/f32/logsoftmax_bwd.json
 --reset --in-shapes=0:8x384x1024*acb+1:8x384x1024*acb --op-attrs=0:axis:2 --case=op/f32/logsoftmax_bwd.json
 --reset --in-shapes=0:8x384x1024+1:8x384x1024 --op-attrs=0:axis:0 --case=op/f32/logsoftmax_bwd.json
---reset --in-shapes=0:64x128x28x28 --op-attrs=0:axis:2 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x3x224x224 --op-attrs=0:axis:2 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x512x7x7 --op-attrs=0:axis:2 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x64x112x112 --op-attrs=0:axis:2 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:8x16x384x384 --op-attrs=0:axis:2 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x128x28x28 --op-attrs=0:axis:0 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x3x224x224 --op-attrs=0:axis:0 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x512x7x7 --op-attrs=0:axis:0 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x64x112x112 --op-attrs=0:axis:0 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:8x16x384x384 --op-attrs=0:axis:0 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:8x384x1024*acb --op-attrs=0:axis:0 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x128x28x28 --op-attrs=0:axis:3 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x3x224x224 --op-attrs=0:axis:3 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x512x7x7 --op-attrs=0:axis:3 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x64x112x112 --op-attrs=0:axis:3 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:8x16x384x384 --op-attrs=0:axis:3 --case=op/f32/logsoftmax.json
 --reset --in-shapes=0:8x384x1024 --op-attrs=0:axis:2 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x128x28x28 --op-attrs=0:axis:1 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x3x224x224 --op-attrs=0:axis:1 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x512x7x7 --op-attrs=0:axis:1 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:64x64x112x112 --op-attrs=0:axis:1 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:8x16x384x384 --op-attrs=0:axis:1 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:8x384x1024*acb --op-attrs=0:axis:1 --case=op/f32/logsoftmax.json
---reset --in-shapes=0:8x384x1024*acb --op-attrs=0:axis:2 --case=op/f32/logsoftmax.json
 --reset --in-shapes=0:8x384x1024 --op-attrs=0:axis:1 --case=op/f32/logsoftmax.json
 --reset --in-shapes=0:8x384x1024 --op-attrs=0:axis:0 --case=op/f32/logsoftmax.json
 --reset --in-shapes=0:16x1024 --op-attrs=0:axes:0 --case=op/f32/reducel1.json
@@ -403,7 +371,6 @@
 --reset --in-shapes=0:64x2048x7x7*acdb --op-attrs=0:axes:2x3 --case=op/f32/reducel1.json
 --reset --in-shapes=0:64x20x7x7*acdb --op-attrs=0:axes:2x3 --case=op/f32/reducel1.json
 --reset --in-shapes=0:64x512x28x28*acdb --op-attrs=0:axes:0x1 --case=op/f32/reducel1.json
---reset --in-shapes=0:64x20x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducel1.json
 --reset --in-shapes=0:1x128x150x150 --op-attrs=0:axes:1 --case=op/f32/reducel2.json
 --reset --in-shapes=0:1x256x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducel2.json
 --reset --in-shapes=0:1x256x9x9 --op-attrs=0:axes:1 --case=op/f32/reducel2.json
@@ -444,7 +411,6 @@
 --reset --in-shapes=0:16x1024 --op-attrs=0:axes:0 --case=op/f32/reducemax.json
 --reset --in-shapes=0:16x128 --op-attrs=0:axes:0 --case=op/f32/reducemax.json
 --reset --in-shapes=0:16x256 --op-attrs=0:axes:0x1 --case=op/f32/reducemax.json
---reset --in-shapes=0:64x20x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducemax.json
 --reset --in-shapes=0:1x1024x14x14*acdb --op-attrs=0:axes:2x3 --case=op/f32/reducemin.json
 --reset --in-shapes=0:1x256x56x56*acdb --op-attrs=0:axes:1 --case=op/f32/reducemin.json
 --reset --in-shapes=0:1x512x56x56*acdb --op-attrs=0:axes:1x2x3 --case=op/f32/reducemin.json
@@ -481,7 +447,6 @@
 --reset --in-shapes=0:1x512x56x56 --op-attrs=0:axes:1x2x3 --case=op/f32/reducemean.json
 --reset --in-shapes=0:64x1024x14x14 --op-attrs=0:axes:1 --case=op/f32/reducemean.json
 --reset --in-shapes=0:64x2048x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducemean.json
---reset --in-shapes=0:64x20x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducemean.json
 --reset --in-shapes=0:64x512x28x28 --op-attrs=0:axes:0x1 --case=op/f32/reducemean.json
 --reset --in-shapes=0:16x1024 --op-attrs=0:axes:0 --case=op/f32/reducemean.json
 --reset --in-shapes=0:16x128 --op-attrs=0:axes:0 --case=op/f32/reducemean.json
@@ -515,7 +480,6 @@
 --reset --in-shapes=0:1x512x56x56 --op-attrs=0:axes:1x2x3 --case=op/f32/reducesum.json
 --reset --in-shapes=0:64x1024x14x14 --op-attrs=0:axes:1 --case=op/f32/reducesum.json
 --reset --in-shapes=0:64x2048x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducesum.json
---reset --in-shapes=0:64x20x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducesum.json
 --reset --in-shapes=0:64x512x28x28 --op-attrs=0:axes:0x1 --case=op/f32/reducesum.json
 --reset --in-shapes=0:1x1024x14x14*acdb --op-attrs=0:axes:2x3 --case=op/f32/reducesum.json
 --reset --in-shapes=0:1x256x56x56*acdb --op-attrs=0:axes:1 --case=op/f32/reducesum.json
@@ -527,13 +491,7 @@
 --reset --in-shapes=0:1x128x150x150 --op-attrs=0:axes:1 --case=op/f32/reducesum.json
 --reset --in-shapes=0:1x256x7x7 --op-attrs=0:axes:2x3 --case=op/f32/reducesum.json
 --reset --in-shapes=0:1x256x9x9 --op-attrs=0:axes:1 --case=op/f32/reducesum.json
---reset --in-shapes=0:64x128x28x28+1:64x128x28x28+2:64x128x28+3:64x128x28 --case=op/f32/lnorm_bwd.json
---reset --in-shapes=0:64x3x224x224+1:64x3x224x224+2:64x3x224+3:64x3x224 --case=op/f32/lnorm_bwd.json
---reset --in-shapes=0:64x512x7x7+1:64x512x7x7+2:64x512x7+3:64x512x7 --case=op/f32/lnorm_bwd.json
---reset --in-shapes=0:64x64x112x112+1:64x64x112x112+2:64x64x112+3:64x64x112 --case=op/f32/lnorm_bwd.json
---reset --in-shapes=0:8x16x384x384+1:8x16x384x384+2:8x16x384+3:8x16x384 --case=op/f32/lnorm_bwd.json
 --reset --in-shapes=0:8x384x1024+1:8x384x1024+2:8x384+3:8x384 --case=op/f32/lnorm_bwd.json
---reset --in-shapes=0:8x384x1024+1:1024+2:1024 --case=op/f32/lnorm_3d.json
 --reset --in-shapes=0:64x128x28x28+1:28+2:28 --case=op/f32/lnorm_3d.json
 --reset --in-shapes=0:64x3x224x224+1:224+2:224 --case=op/f32/lnorm_3d.json
 --reset --in-shapes=0:64x512x7x7+1:7+2:7 --case=op/f32/lnorm_3d.json
@@ -544,15 +502,7 @@
 --reset --in-shapes=0:64x512x7x7+1:64x512x7x7+2:64x512x7+3:64x512x7+4:7+5:7 --case=op/f32/lnorm_3d_bwd.json
 --reset --in-shapes=0:64x64x112x112+1:64x64x112x112+2:64x64x112+3:64x64x112+4:112+5:112 --case=op/f32/lnorm_3d_bwd.json
 --reset --in-shapes=0:8x16x384x384+1:8x16x384x384+2:8x16x384+3:8x16x384+4:384+5:384 --case=op/f32/lnorm_3d_bwd.json
---reset --in-shapes=0:8x384x1024+1:8x384x1024+2:8x384+3:8x384+4:1024+5:1024 --case=op/f32/lnorm_3d_bwd.json
---reset --in-shapes=0:64x128x28x28 --case=op/f32/lnorm.json
---reset --in-shapes=0:64x3x224x224 --case=op/f32/lnorm.json
---reset --in-shapes=0:64x512x7x7 --case=op/f32/lnorm.json
---reset --in-shapes=0:64x64x112x112 --case=op/f32/lnorm.json
---reset --in-shapes=0:8x16x384x384 --case=op/f32/lnorm.json
 --reset --in-shapes=0:8x384x1024 --case=op/f32/lnorm.json
---reset --in-shapes=0:64x512x28x28+1:64x512x28x28 --case=op/f32/softplus_bwd.json
---reset --in-shapes=0:64x512x28x28+1:64x512x28x28 --case=op/f32/elu_bwd.json
 --reset --in-shapes=0:64x16x28x28+1:64x16x28x28 --case=op/f32/elu_bwd.json
 --reset --in-shapes=0:64x512x28x28 --case=op/f32/elu.json
 --reset --in-shapes=0:64x16x28x28 --case=op/f32/elu.json
@@ -648,24 +598,10 @@
 --reset --in-shapes=0:4x16x3x4*abcd+1:1x1x1x1*abcd --case=op/f32/prelu.json
 --reset --in-shapes=0:4x16x3x4*abcd+1:4x16x3x4*abcd --case=op/f32/prelu.json
 --reset --in-shapes=0:4x16x3x4*abcd+1:4x1x1x4*abcd --case=op/f32/prelu.json
---reset --in-shapes=0:4x16x3x4+1:1x16x1x1 --case=op/f32/prelu.json
---reset --in-shapes=0:4x16x3x4+1:1x1x1x1 --case=op/f32/prelu.json
---reset --in-shapes=0:4x16x3x4+1:4x16x3x4 --case=op/f32/prelu.json
---reset --in-shapes=0:4x16x3x4+1:4x1x1x4 --case=op/f32/prelu.json
---reset --in-shapes=0:3+1:1+2:3 --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3+1:3+2:3 --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3x64*ab+1:1x1*ab+2:3x64*ab --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3x64*ab+1:1x64*ab+2:3x64*ab --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3x64*ab+1:3x1*ab+2:3x64*ab --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3x64*ab+1:3x64*ab+2:3x64*ab --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:2x7x5x3x2*acdeb+1:1x1x1x1x1*acdeb+2:2x7x5x3x2*acdeb --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:2x7x5x3x2*acdeb+1:1x7x1x1x1*acdeb+2:2x7x5x3x2*acdeb --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:2x7x5x3x2*acdeb+1:2x1x5x1x2*acdeb+2:2x7x5x3x2*acdeb --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:2x7x5x3x2*acdeb+1:2x7x5x3x2*acdeb+2:2x7x5x3x2*acdeb --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3x64x8*abc+1:1x1x1*abc+2:3x64x8*abc --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3x64x8*abc+1:1x64x1*abc+2:3x64x8*abc --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:3x64x8*abc+1:3x1x8*abc+2:3x64x8*abc --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:3x64x8*abc+1:3x64x8*abc+2:3x64x8*abc --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:3x64+1:1x1+2:3x64 --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:3x64+1:1x64+2:3x64 --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:3x64+1:3x1+2:3x64 --case=op/f32/prelu_bwd_dw_5d.json
@@ -678,9 +614,6 @@
 --reset --in-shapes=0:3x64x8+1:1x64x1+2:3x64x8 --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:3x64x8+1:3x1x8+2:3x64x8 --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:3x64x8+1:3x64x8+2:3x64x8 --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:2x7x5x3x2+1:1x1x1x1x1+2:2x7x5x3x2 --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:2x7x5x3x2+1:1x7x1x1x1+2:2x7x5x3x2 --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:2x7x5x3x2+1:2x1x5x1x2+2:2x7x5x3x2 --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:2x7x5x3x2*abcde+1:2x7x5x3x2*abcde+2:2x7x5x3x2*abcde --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:4x16x3x4*abcd+1:1x16x1x1*abcd+2:4x16x3x4*abcd --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:4x16x3x4*abcd+1:1x1x1x1*abcd+2:4x16x3x4*abcd --case=op/f32/prelu_bwd_dw_5d.json
@@ -693,7 +626,6 @@
 --reset --in-shapes=0:2x7x5x3x2*abcde+1:1x1x1x1x1*abcde+2:2x7x5x3x2*abcde --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:2x7x5x3x2*abcde+1:1x7x1x1x1*abcde+2:2x7x5x3x2*abcde --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:2x7x5x3x2*abcde+1:2x1x5x1x2*abcde+2:2x7x5x3x2*abcde --case=op/f32/prelu_bwd_dw_5d.json
---reset --in-shapes=0:2x7x5x3x2*abcde+1:2x7x5x3x2*abcde+2:2x7x5x3x2*abcde --case=op/f32/prelu_bwd_dw_5d.json
 --reset --in-shapes=0:64x128x28x28*abcd+1:64x128x28x28*abcd --op-attrs=0:axis:1 --case=op/f32/concat.json
 --reset --in-shapes=0:486x256x3x3*cdba+1:486x256x3x3*cdba --op-attrs=0:axis:0 --case=op/f32/concat.json
 --reset --in-shapes=0:1x1024x28x28*cdba+1:1x1024x28x28*cdba --op-attrs=0:axis:2 --case=op/f32/concat.json

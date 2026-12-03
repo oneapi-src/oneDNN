@@ -16,7 +16,7 @@
 --reset --case=op/f32/deconv.json
 --reset --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/deconv_bwd_d.json
 --reset --op-attrs=0:weights_format:XOI*weights_shape:3x3x128x32 --case=op/f32/deconv_bwd_w.json
---reset --op-kind=0:Divide,0:Maximum,0:Subtract --case=op/f32/add.json
+--reset --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
 --reset --case=op/f32/dequantize_s8.json
 --reset --case=op/f32/dequantize_u8.json
 --reset --case=op/f32/dynamicdq_s4.json
