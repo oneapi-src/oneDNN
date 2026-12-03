@@ -269,7 +269,7 @@ run_balanced_ci_tests() {
         [test_internals]=2
         [test_internals_env_vars_dnnl]=1
         [test_internals_env_vars_onednn]=1
-        [test_internals_isa_compat]=1
+        [test_isa_compat]=1
         [test_layer_normalization]=221
         [test_lrn]=904
         [test_matmul]=3

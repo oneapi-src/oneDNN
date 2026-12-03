@@ -93,6 +93,7 @@ file(GLOB PRIM_TEST_CASES_SRC
                               test_lrn.cpp
                               test_prelu.cpp
                               test_group_normalization.cpp
+                              test_isa_compat.cpp
                               )
 
 # Add grouped tests if experimental grouped memory is enabled
@@ -175,6 +176,7 @@ endif()
 set_source_files_properties(
             test_cross_engine_reorder.cpp
             test_comparison_operators.cpp
+            test_isa_compat.cpp
             PROPERTIES NO_ENGINE_PARAM true)
 
 function(register_gtest exe src)

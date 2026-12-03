@@ -51,11 +51,6 @@ register_exe(${TEST_EXE}_env_vars_onednn
         "test" "dnnl_gtest")
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_env_vars_onednn.cpp)
 
-register_exe(${TEST_EXE}_isa_compat
-        "${MAIN_SRC_GTEST};${CMAKE_CURRENT_SOURCE_DIR}/test_isa_compat.cpp"
-        "test" "dnnl_gtest")
-list(REMOVE_ITEM TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/test_isa_compat.cpp)
-
 # Register separate-executable X64-only tests
 if(DNNL_TARGET_ARCH STREQUAL "X64" AND NOT DNNL_CPU_RUNTIME STREQUAL "NONE")
     register_exe(${TEST_EXE}_cpu_ir
