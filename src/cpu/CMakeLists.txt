@@ -109,32 +109,6 @@ if (DNNL_TARGET_ARCH STREQUAL "X64" AND NOT DNNL_X64_USE_ZEN AND NOT MSVC)
     endif()
 endif()
 
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
-    # to make computations more stable and to align the jitted code
-    # with the reference one use precise division and square root
-    # by default
-    file(GLOB FILES_REQUIRED_PREC_SQRT
-        ${CMAKE_CURRENT_SOURCE_DIR}/*normalization*.cpp
-        )
-    file(GLOB FILES_REQUIRED_PREC_DIV
-        ${CMAKE_CURRENT_SOURCE_DIR}/*resampling*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/*normalization*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ref_eltwise.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/nhwc_pooling.cpp
-        )
-    if(WIN32)
-        set_source_files_properties(${FILES_REQUIRED_PREC_SQRT}
-            PROPERTIES COMPILE_FLAGS "/Qprec-sqrt")
-        set_source_files_properties(${FILES_REQUIRED_PREC_DIV}
-            PROPERTIES COMPILE_FLAGS "/Qprec-div")
-    else()
-        set_source_files_properties(${FILES_REQUIRED_PREC_SQRT}
-            PROPERTIES COMPILE_FLAGS "-prec-sqrt")
-        set_source_files_properties(${FILES_REQUIRED_PREC_DIV}
-            PROPERTIES COMPILE_FLAGS "-prec-div")
-    endif()
-endif()
-
 if(DNNL_WITH_SYCL)
     if(DNNL_CPU_RUNTIME MATCHES "^(DPCPP|SYCL)$")
         add_subdirectory(sycl)

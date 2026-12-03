@@ -224,28 +224,6 @@ if(MSVC)
         platform_msvc_common_ccxx_flags(CMAKE_CCXX_FLAGS)
         platform_msvc_nowarn_ccxx_flags(CMAKE_CCXX_NOWARN_FLAGS)
     endif()
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
-        append(CMAKE_CCXX_FLAGS "/MP")
-        # increase number of sections in obj file
-        append(CMAKE_CCXX_FLAGS "/bigobj")
-        set(DEF_ARCH_OPT_FLAGS "-QxSSE4.1")
-        # disable: loop was not vectorized with "simd"
-        append(CMAKE_CCXX_NOWARN_FLAGS "-Qdiag-disable:13379")
-        # disable: loop was not vectorized with "simd"
-        append(CMAKE_CCXX_NOWARN_FLAGS "-Qdiag-disable:15552")
-        # disable: unknown pragma
-        append(CMAKE_CCXX_NOWARN_FLAGS "-Qdiag-disable:3180")
-        # disable: foo has been targeted for automatic cpu dispatch
-        append(CMAKE_CCXX_NOWARN_FLAGS "-Qdiag-disable:15009")
-        # disable: disabling user-directed function packaging (COMDATs)
-        append(CMAKE_CCXX_NOWARN_FLAGS "-Qdiag-disable:11031")
-        # disable: decorated name length exceeded, name was truncated
-        append(CMAKE_CCXX_NOWARN_FLAGS "-Qdiag-disable:2586")
-        # disable: disabling optimization; runtime debug checks enabled
-        append(CMAKE_CXX_FLAGS_DEBUG "-Qdiag-disable:10182")
-        # disable: icpc deprecation notice
-        append(CMAKE_CXX_FLAGS_DEBUG "-Qdiag-disable:10441")
-    endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "(Apple)?[Cc]lang")
         append(CMAKE_CCXX_NOEXCEPT_FLAGS "-fno-exceptions")
         # Clang cannot vectorize some loops with #pragma omp simd and gets
@@ -437,41 +415,6 @@ elseif(UNIX OR MINGW)
             platform_gnu_x64_arch_ccxx_flags(DEF_ARCH_OPT_FLAGS)
         endif()
         platform_gnu_nowarn_ccxx_flags(CMAKE_CCXX_NOWARN_FLAGS ${CMAKE_CXX_COMPILER_VERSION})
-    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
-        set(DEF_ARCH_OPT_FLAGS "-xSSE4.1")
-        # workaround for Intel Compiler that produces error caused
-        # by pragma omp simd collapse(..)
-        append(CMAKE_CCXX_NOWARN_FLAGS "-diag-disable:13379")
-        append(CMAKE_CCXX_NOWARN_FLAGS "-diag-disable:15552")
-        # disable `was not vectorized: vectorization seems inefficient` remark
-        append(CMAKE_CCXX_NOWARN_FLAGS "-diag-disable:15335")
-        # disable: foo has been targeted for automatic cpu dispatch
-        append(CMAKE_CCXX_NOWARN_FLAGS "-diag-disable:15009")
-        # The Intel(R) C++ Compiler Classic (ICC) is deprecated and will be
-        # removed from product release in the second half of 2023.
-        append(CMAKE_CCXX_NOWARN_FLAGS "-diag-disable:10441")
-    endif()
-endif()
-
-if(MSVC)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
-        # There's no opportunity for icl to link its libraries statically
-        # into the library. That's why removing them when searching symbols.
-        # libm symbols will be taken from ucrt.lib, otherwise, linker will
-        # complain about duplicated symbols being linked to the library.
-        append(NO_DYNAMIC_LIBS "/NODEFAULTLIB:libmmd.lib")
-        append(NO_DYNAMIC_LIBS "/NODEFAULTLIB:svml_dispmd.lib svml_dispmt.lib")
-        append(CMAKE_SHARED_LINKER_FLAGS "${NO_DYNAMIC_LIBS}")
-    endif()
-elseif(UNIX OR MINGW)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
-        # Link Intel libraries statically (except for iomp5)
-        if ("${DNNL_CPU_THREADING_RUNTIME}" STREQUAL "OMP")
-            append(CMAKE_SHARED_LINKER_FLAGS "-liomp5")
-        endif()
-        append(CMAKE_SHARED_LINKER_FLAGS "-static-intel")
-        # Tell linker to not complain about missing static libraries
-        append(CMAKE_SHARED_LINKER_FLAGS "-diag-disable:10237")
     endif()
 endif()
 

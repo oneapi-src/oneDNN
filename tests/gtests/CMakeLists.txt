@@ -39,13 +39,6 @@ include_directories_with_host_compiler(${CMAKE_CURRENT_SOURCE_DIR}
                                        ${CMAKE_CURRENT_SOURCE_DIR}/../../src
 )
 
-if(WIN32)
-    # Correct 'jnl' macro/jit issue
-    if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Intel" AND ${CMAKE_CXX_COMPILER_VERSION} LESS 19.1)
-        append(CMAKE_CXX_FLAGS "/Qlong-double")
-    endif()
-endif()
-
 # TODO: enable me!
 file(GLOB PRIM_TEST_CASES_SRC
                               test_persistent_cache_api.cpp
@@ -153,16 +146,6 @@ if(DNNL_TARGET_ARCH STREQUAL "X64" AND NOT DNNL_CPU_RUNTIME STREQUAL "NONE")
         list(APPEND PRIM_TEST_CASES_SRC "${TEST_FILE}")
         set_source_files_properties(${TEST_FILE} PROPERTIES NO_ENGINE_PARAM true)
     endforeach()
-endif()
-
-# Workaround for an Intel compiler bug: stack unwinding does not restore
-# some of the nonvolatile registers with /O2 optimization
-if(WIN32 AND ${CMAKE_CXX_COMPILER_ID} STREQUAL "Intel")
-    set_source_files_properties(
-            test_convolution_eltwise_forward_x8s8f32s32.cpp
-            test_convolution_backward_data_f32.cpp
-            test_convolution_backward_weights_f32.cpp
-            PROPERTIES COMPILE_FLAGS "/O1")
 endif()
 
 # Higher optimization levels cause access violation in _CxxThrowException.
