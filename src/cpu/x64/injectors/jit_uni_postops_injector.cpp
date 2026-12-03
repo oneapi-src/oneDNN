@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 #include <cassert>
+#include <iterator>
 #include <vector>
 #include "common/verbose.hpp"
 #include "cpu/x64/injectors/jit_uni_postops_injector.hpp"
@@ -27,7 +28,8 @@ namespace injector {
 #define VCHECK_PO_INJ_BOOL(cond, msg) \
     VCONDCHECK(primitive, create, check, postops_injector, cond, false, msg);
 
-int aux_vec_count(const post_ops_t &post_ops, cpu_isa_t isa, bool is_fwd) {
+int aux_vec_count(const post_ops_t &post_ops, cpu_isa_t isa, bool is_fwd,
+        aux_vecs_t which) {
     int res = 0;
     for (int i = 0; i < post_ops.len(); i++) {
         const auto &post_op = post_ops.entry_[i];
@@ -38,9 +40,13 @@ int aux_vec_count(const post_ops_t &post_ops, cpu_isa_t isa, bool is_fwd) {
                     jit_uni_eltwise_injector_t<Xbyak::Zmm>::aux_vecs_count(isa,
                             post_op.eltwise.alg, is_fwd,
                             post_op.eltwise.alpha));
+        } else if (which == aux_vecs_t::all
+                && (post_op.is_like_binary() || post_op.is_sum(false, false))) {
+            // The helper vmm of binary and prelu, and the scratch of sum. With
+            // `aux_vecs_t::eltwise` they count nothing, since the caller gives
+            // that vmm at construction.
+            res = nstl::max(res, 1);
         }
-        // TODO: add support for other post-ops types. For now we assume that
-        // other post operations do not use vectors implicitly.
     }
     return res;
 }
@@ -55,7 +61,8 @@ jit_uni_postops_injector_t<Vmm>::jit_uni_postops_injector_t(
     , host_(host)
     , binary_injector_(nullptr)
     , inject_sum_(inject_sum)
-    , dst_d_(binary_static_params.rhs_arg_static_params.dst_d) {
+    , dst_d_(binary_static_params.rhs_arg_static_params.dst_d)
+    , is_fwd_(eltwise_static_params.is_fwd) {
 
     const auto &esp = eltwise_static_params;
     bool is_like_binary = false;
@@ -143,17 +150,52 @@ void jit_uni_postops_injector_t<Vmm>::compute_vector_range(
 template <typename Vmm>
 void jit_uni_postops_injector_t<Vmm>::compute_vector_range(
         const injector_utils::vmm_index_set_t &vmm_idxs,
-        const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params) {
+        const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params,
+        const injector_utils::vmm_index_set_t &vmm_aux_indices) {
+
+    const cpu_isa_t isa = host_->max_cpu_isa();
+    if (!vmm_aux_indices.empty()) {
+        JIT_ASSERT(vmm_aux_indices.size()
+                        == (size_t)aux_vec_count(
+                                post_ops_, isa, is_fwd_, aux_vecs_t::all)
+                && "postops injector: wrong number of auxiliary vmms");
+        for (const auto idx : vmm_aux_indices) {
+            JIT_ASSERT(vmm_idxs.count(idx) == 0
+                    && "postops injector: an auxiliary vmm is in the set");
+        }
+        for (const auto &rhs : rhs_arg_params.preloaded_rhs) {
+            JIT_ASSERT(vmm_aux_indices.count(rhs.second) == 0
+                    && "postops injector: an auxiliary vmm holds an argument");
+        }
+    }
+
+    // Each post-op takes the first vmms of `vmm_aux_indices` it needs. The
+    // post-ops run one after another, so they share them. Without
+    // `vmm_aux_indices`, `helper_vmm_idx` is -1 and binary and sum use the vmm
+    // of their static params.
+    const int helper_vmm_idx
+            = vmm_aux_indices.empty() ? -1 : *vmm_aux_indices.begin();
+
     binary_injector_utils::for_each_post_op_with_rhs_arg_idx(post_ops_,
             [&](int i, const post_ops_t::entry_t &post_op, int rhs_arg_idx) {
-        if (post_op.is_eltwise())
-            alg_to_eltwise_injector_.at(i).compute_vector_range(vmm_idxs);
-        else if (post_op.is_like_binary())
-            binary_injector_->compute_vector_range(
-                    vmm_idxs, rhs_arg_idx, post_op, rhs_arg_params);
-        else if (inject_sum_ && post_op.is_sum(false, false))
+        if (post_op.is_eltwise()) {
+            const int n_aux = vmm_aux_indices.empty()
+                    ? 0
+                    : jit_uni_eltwise_injector_t<Vmm>::aux_vecs_count(isa,
+                              post_op.eltwise.alg, is_fwd_,
+                              post_op.eltwise.alpha);
+            const injector_utils::vmm_index_set_t eltwise_aux_indices(
+                    vmm_aux_indices.begin(),
+                    std::next(vmm_aux_indices.begin(), n_aux));
+            alg_to_eltwise_injector_.at(i).compute_vector_range(
+                    vmm_idxs, eltwise_aux_indices);
+        } else if (post_op.is_like_binary()) {
+            binary_injector_->compute_vector_range(vmm_idxs, rhs_arg_idx,
+                    post_op, rhs_arg_params, helper_vmm_idx);
+        } else if (inject_sum_ && post_op.is_sum(false, false)) {
             idx_to_sum_injector_.at(i).compute_vector_range(
-                    vmm_idxs, rhs_arg_params);
+                    vmm_idxs, rhs_arg_params, helper_vmm_idx);
+        }
         // A sum entry falls through when `inject_sum_` is unset. The kernel
         // applies it itself in that case.
     });

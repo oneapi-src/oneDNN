@@ -37,7 +37,18 @@ namespace cpu {
 namespace x64 {
 namespace injector {
 
-int aux_vec_count(const post_ops_t &post_ops, cpu_isa_t isa, bool is_fwd);
+// The vmms `aux_vec_count()` counts.
+enum class aux_vecs_t {
+    // The vmms the eltwise injectors pick when `vmm_aux_indices` is empty
+    eltwise,
+    // The size of `vmm_aux_indices` of `compute_vector_range()`
+    all,
+};
+
+// Returns the number of the vmms of `which` for the post-ops chain `post_ops`
+// on `isa`.
+int aux_vec_count(const post_ops_t &post_ops, cpu_isa_t isa, bool is_fwd,
+        aux_vecs_t which = aux_vecs_t::eltwise);
 
 // Accumulators that hold destination vectors of one channel position, see
 // jit_uni_postops_injector_t::compute_vector_range_per_oc().
@@ -91,8 +102,14 @@ public:
     // Generates code of post_ops chain injected to host primitive. Applied to
     // ordered set of vector registers' indexes.
     // @rhs_arg_params: see jit_uni_binary_injector description
+    // @vmm_aux_indices: vmms the post-ops may write besides `vmm_idxs`,
+    // `aux_vec_count()` of `aux_vecs_t::all` of them, none in `vmm_idxs` or in
+    // `rhs_arg_params.preloaded_rhs`. The injectors never save them. When it
+    // is empty, each injector picks its vmms and saves them as the static
+    // params say.
     void compute_vector_range(const injector_utils::vmm_index_set_t &vmm_idxs,
-            const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params);
+            const binary_injector::rhs_arg_dynamic_params_t &rhs_arg_params,
+            const injector_utils::vmm_index_set_t &vmm_aux_indices = {});
     void compute_vector_range(const injector_utils::vmm_index_set_t &vmm_idxs);
 
     // Generates code of post_ops chain injected to host primitive. Applied to
@@ -161,6 +178,8 @@ private:
     // When unset, a sum entry is skipped because the kernel applies it itself.
     const bool inject_sum_;
     const memory_desc_wrapper dst_d_;
+    // Direction the eltwise injectors compute (`eltwise_static_params`).
+    const bool is_fwd_;
 };
 
 enum post_op_type { sum = 0, eltwise, binary, prelu };
