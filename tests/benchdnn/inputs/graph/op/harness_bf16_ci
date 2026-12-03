@@ -1,23 +1,54 @@
+# Convolution
 --reset --dt=bf16 --op-attrs=0:auto_pad:VALID --case=op/f32/conv_2d.json
 --reset --dt=bf16 --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/conv_2d.json
+
+# MatMul
 --reset --dt=bf16 --in-shapes=0:384x32 --op-attrs=0:transpose_a:1 --case=op/f32/matmul.json
---reset --dt=bf16 --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
+
+# Eltwise ops
 --reset --dt=bf16 --op-kind=0:AbsBackward,0:GELUBackward,0:HardSwishBackward,0:MishBackward --case=op/f32/abs_bwd.json
---reset --dt=bf16 --in-shapes=0:1x32x32x128 --op-attrs=0:data_format:NXC --case=op/f32/biasadd.json
---reset --dt=bf16 --case=op/f32/reducel2.json
---reset --dt=bf16 --case=op/f32/gnorm.json
---reset --dt=bf16 --in-shapes=0:1x300x300x64 --op-attrs=0:data_format:NXC*src_shape:1x600x600x64 --case=op/f32/avgpool_bwd.json
---reset --dt=bf16 --in-shapes=0:2x71x71x192 --op-attrs=0:data_format:NXC --case=op/f32/bnorm.json
 --reset --dt=bf16 --case=op/f32/clamp_bwd.json
---reset --dt=bf16 --op-attrs=0:mode:trilinear --case=op/f32/interpolate.json
---reset --dt=bf16 --case=op/f32/logsoftmax.json
---reset --dt=bf16 --op-attrs=0:auto_pad:SAME_LOWER*kernel:2x2 --case=op/f32/maxpool.json
---reset --dt=bf16 --op-attrs=0:data_format:NXC --case=op/f32/prelu_bwd.json
---reset --dt=bf16 --case=op/f32/reducemin.json
 --reset --dt=bf16 --op-attrs=0:beta:1 --case=op/f32/hardsigmoid.json
+
+# Binary ops
+--reset --dt=bf16 --op-kind=0:Add,0:Divide,0:Maximum,0:Minimum,0:Multiply,0:Subtract --case=op/f32/add.json
+--reset --dt=bf16 --in-shapes=0:1x32x32x128 --op-attrs=0:data_format:NXC --case=op/f32/biasadd.json
+--reset --dt=bf16 --case=op/f32/greaterequal.json
 --reset --dt=bf16 --case=op/f32/select.json
+
+# Quantization ops
+--reset --case=op/bf16/dynamicdq_s4.json
+
+# BatchNorm
+--reset --dt=bf16 --in-shapes=0:2x71x71x192 --op-attrs=0:data_format:NXC --case=op/f32/bnorm.json
+
+# LayerNorm
+
+# GroupNorm
+--reset --dt=bf16 --case=op/f32/gnorm.json
+
+# Pooling
+--reset --dt=bf16 --in-shapes=0:1x300x300x64 --op-attrs=0:data_format:NXC*src_shape:1x600x600x64 --case=op/f32/avgpool_bwd.json
+--reset --dt=bf16 --op-attrs=0:auto_pad:SAME_LOWER*kernel:2x2 --case=op/f32/maxpool.json
+
+# SoftMax
+--reset --dt=bf16 --case=op/f32/logsoftmax.json
+
+# Reduction
+--reset --dt=bf16 --case=op/f32/reducel2.json
+--reset --dt=bf16 --case=op/f32/reducemin.json
+
+# Conversion
 --reset --dt=bf16 --case=op/f32/static_reshape.json
 --reset --dt=bf16 --case=op/f32/static_transpose.json
---reset --case=op/bf16/dynamicdq_s4.json
+
+# GenIndex
 --reset --dt=bf16 --case=op/f32/genindex.json
---reset --dt=bf16 --case=op/f32/greaterequal.json
+
+# Interpolate
+--reset --dt=bf16 --op-attrs=0:mode:trilinear --case=op/f32/interpolate.json
+
+# Concat
+
+# prelu
+--reset --dt=bf16 --op-attrs=0:data_format:NXC --case=op/f32/prelu_bwd.json
