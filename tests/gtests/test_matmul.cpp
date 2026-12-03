@@ -331,8 +331,7 @@ struct attr_test_t
     : public ::testing::TestWithParam<std::tuple<memory::dims, memory::dims,
               memory::format_tag, memory::data_type, int>> {};
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(
-        attr_test_t, TestMatmulShouldCallSameImplementationWithAttributes) {
+TEST_P(attr_test_t, TestMatmulShouldCallSameImplementationWithAttributes) {
     auto engine_kind = get_test_engine_kind();
     SKIP_IF(!DNNL_X64 || engine_kind != engine::kind::cpu,
             "Binary impl_info_str should be same only on x64 CPU");

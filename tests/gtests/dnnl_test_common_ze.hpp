@@ -23,71 +23,11 @@
 #include "gtest/gtest.h"
 
 // Define a separate macro, that does not clash with ZE_CHECK from the library.
-#ifdef DNNL_ENABLE_MEM_DEBUG
-
-namespace mem_debug_utils {
-// Copy-pasted from src/xpu/ze/utils.hpp::to_string() to avoid including
-// .cpp file or exposing the symbol.
-inline dnnl_status_t convert_to_dnnl(ze_result_t r) {
-    switch (r) {
-        case ZE_RESULT_SUCCESS: return dnnl_success;
-        case ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY:
-        case ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY: return dnnl_out_of_memory;
-        case ZE_RESULT_NOT_READY:
-        case ZE_RESULT_ERROR_DEVICE_LOST:
-        case ZE_RESULT_ERROR_MODULE_BUILD_FAILURE:
-        case ZE_RESULT_ERROR_MODULE_LINK_FAILURE:
-        case ZE_RESULT_ERROR_DEVICE_REQUIRES_RESET:
-        case ZE_RESULT_ERROR_DEVICE_IN_LOW_POWER_STATE:
-        case ZE_RESULT_ERROR_INSUFFICIENT_PERMISSIONS:
-        case ZE_RESULT_ERROR_NOT_AVAILABLE:
-        case ZE_RESULT_ERROR_DEPENDENCY_UNAVAILABLE:
-        case ZE_RESULT_ERROR_UNINITIALIZED:
-        case ZE_RESULT_ERROR_UNSUPPORTED_VERSION:
-        case ZE_RESULT_ERROR_UNSUPPORTED_FEATURE:
-        case ZE_RESULT_ERROR_INVALID_ARGUMENT:
-        case ZE_RESULT_ERROR_INVALID_NULL_HANDLE:
-        case ZE_RESULT_ERROR_HANDLE_OBJECT_IN_USE:
-        case ZE_RESULT_ERROR_INVALID_NULL_POINTER:
-        case ZE_RESULT_ERROR_INVALID_SIZE:
-        case ZE_RESULT_ERROR_UNSUPPORTED_SIZE:
-        case ZE_RESULT_ERROR_UNSUPPORTED_ALIGNMENT:
-        case ZE_RESULT_ERROR_INVALID_SYNCHRONIZATION_OBJECT:
-        case ZE_RESULT_ERROR_INVALID_ENUMERATION:
-        case ZE_RESULT_ERROR_UNSUPPORTED_ENUMERATION:
-        case ZE_RESULT_ERROR_UNSUPPORTED_IMAGE_FORMAT:
-        case ZE_RESULT_ERROR_INVALID_NATIVE_BINARY:
-        case ZE_RESULT_ERROR_INVALID_GLOBAL_NAME:
-        case ZE_RESULT_ERROR_INVALID_KERNEL_NAME:
-        case ZE_RESULT_ERROR_INVALID_FUNCTION_NAME:
-        case ZE_RESULT_ERROR_INVALID_GROUP_SIZE_DIMENSION:
-        case ZE_RESULT_ERROR_INVALID_GLOBAL_WIDTH_DIMENSION:
-        case ZE_RESULT_ERROR_INVALID_KERNEL_ARGUMENT_INDEX:
-        case ZE_RESULT_ERROR_INVALID_KERNEL_ARGUMENT_SIZE:
-        case ZE_RESULT_ERROR_INVALID_KERNEL_ATTRIBUTE_VALUE:
-        case ZE_RESULT_ERROR_INVALID_MODULE_UNLINKED:
-        case ZE_RESULT_ERROR_INVALID_COMMAND_LIST_TYPE:
-        case ZE_RESULT_ERROR_OVERLAPPING_REGIONS:
-        case ZE_RESULT_ERROR_UNKNOWN:
-        case ZE_RESULT_FORCE_UINT32:
-        default: return dnnl_runtime_error;
-    }
-}
-
-} // namespace mem_debug_utils
-
-#define TEST_ZE_CHECK(x) \
-    do { \
-        dnnl_status_t s = mem_debug_utils::convert_to_dnnl(x); \
-        dnnl::error::wrap_c_api(s, dnnl_status2str(s)); \
-    } while (0)
-#else
 #define TEST_ZE_CHECK(x) \
     do { \
         int s = int(x); \
         EXPECT_EQ(s, ZE_RESULT_SUCCESS) << "Level Zero error: " << s; \
     } while (0)
-#endif
 
 // If there's one device found, return `true`, otherwise, `false`.
 inline bool find_ze_device(ze_driver_handle_t *adriver = nullptr,

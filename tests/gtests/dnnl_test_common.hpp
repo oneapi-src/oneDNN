@@ -63,7 +63,6 @@
 #include "src/common/memory_desc_wrapper.hpp"
 #include "src/common/nstl.hpp"
 #include "src/common/primitive_cache_test_api.hpp"
-#include "tests/gtests/test_malloc.hpp"
 
 // Explicit dependency on dnnl::impl::parallel calls.
 #include "tests/test_thread.hpp"
@@ -78,19 +77,11 @@ using dnnl::impl::float16_t;
 using dnnl::impl::float8_e4m3_t;
 using dnnl::impl::float8_e5m2_t;
 
-#ifdef DNNL_ENABLE_MEM_DEBUG
-#define DNNL_CHECK(f) \
-    do { \
-        dnnl_status_t s = (f); \
-        dnnl::error::wrap_c_api(s, dnnl_status2str(s)); \
-    } while (0)
-#else
 #define DNNL_CHECK(f) \
     do { \
         dnnl_status_t s = (f); \
         ASSERT_EQ(s, dnnl_success); \
     } while (0)
-#endif
 
 // XXX: Using EXPECT_NE in 'if' statement raises a warning when GCC compiler is
 // used: suggest explicit braces to avoid ambiguous 'else'
@@ -744,21 +735,7 @@ bool catch_expected_failures(const F &f, bool expect_to_fail,
                 std::cout << "(" << filename << ":" << line_num << ") "
                           << "[  UNIMPL  ] " << "Implementation not found"
                           << std::endl;
-                reset_failed_malloc_counter();
                 return true;
-            } else if (test_out_of_memory()
-                    && (e.status == dnnl_out_of_memory
-                            || e.status == dnnl_unimplemented)) {
-                // Restart if error thrown due to a malloc failed intentionally,
-                // and increment malloc counter.
-                // TODO: This should be valid only for `dnnl_out_of_memory`
-                // error. Currently a failed malloc inside
-                // gemm_pack_storage_shell_t ctor makes it unable to use the
-                // reference RNN impl, and the iterator produces an
-                // `dnnl_unimplemented` error.
-                increment_failed_malloc_counter();
-                return catch_expected_failures(f, expect_to_fail,
-                        expected_status, ignore_unimplemented);
             } else {
                 if (expect_to_fail && (e.status != expected_status))
                     std::cout << "(" << filename << ":" << line_num << ") "
@@ -769,12 +746,8 @@ bool catch_expected_failures(const F &f, bool expect_to_fail,
                 throw e;
             }
         }
-        // Return normally if the failure is expected. Reset failed malloc
-        // counter to zero before performing a new test.
-        if (expect_to_fail) {
-            reset_failed_malloc_counter();
-            return true;
-        }
+        // Return normally if the failure is expected.
+        if (expect_to_fail) return true;
     }
 
     // Throw an exception if the failure is expected but did not happen
@@ -786,8 +759,6 @@ bool catch_expected_failures(const F &f, bool expect_to_fail,
         throw std::exception();
     }
 
-    // Reset failed malloc counter to zero before performing a new test.
-    reset_failed_malloc_counter();
     return false;
 }
 

@@ -23,7 +23,7 @@ namespace dnnl {
 
 class memory_desc_test_t : public ::testing::Test {};
 
-HANDLE_EXCEPTIONS_FOR_TEST(memory_desc_test_t, TestQueryDefaultConstructor) {
+TEST(memory_desc_test_t, TestQueryDefaultConstructor) {
     memory::desc md;
     EXPECT_EQ(md.get_ndims(), 0);
     EXPECT_EQ(md.get_size(), size_t(0));
@@ -41,7 +41,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(memory_desc_test_t, TestQueryDefaultConstructor) {
     EXPECT_TRUE(md.get_inner_idxs().empty());
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(memory_desc_test_t, TestQueryBlockedFormat) {
+TEST(memory_desc_test_t, TestQueryBlockedFormat) {
     const memory::dims dims = {32, 64, 3, 3};
     const memory::data_type dt = memory::data_type::f32;
     auto md = memory::desc(dims, dt, memory::format_tag::ABcd16a16b);
@@ -71,7 +71,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(memory_desc_test_t, TestQueryBlockedFormat) {
     EXPECT_TRUE(!md.is_zero());
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(memory_desc_test_t, TestComparison) {
+TEST(memory_desc_test_t, TestComparison) {
     auto zero_md = memory::desc();
     auto blocked_md = memory::desc({32, 64, 3, 3}, memory::data_type::f32,
             memory::format_tag::ABcd16a16b);
@@ -88,7 +88,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(memory_desc_test_t, TestComparison) {
     EXPECT_NE(plain_md, blocked_md);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(memory_desc_test_t, TestStridesValidation) {
+TEST(memory_desc_test_t, TestStridesValidation) {
     const auto dt = memory::data_type::f32;
 
     // A zero stride on a non-unit dimension aliases all its indices, and a

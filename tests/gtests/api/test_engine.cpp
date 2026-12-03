@@ -29,7 +29,7 @@ protected:
     engine::kind eng_kind;
 };
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(engine_test_t, TestMultithreading) {
+TEST_P(engine_test_t, TestMultithreading) {
 
 #if DNNL_CPU_RUNTIME == DNNL_RUNTIME_NONE
     if (eng_kind == engine::kind::cpu) {

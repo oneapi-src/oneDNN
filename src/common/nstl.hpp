@@ -32,20 +32,12 @@
 #include "int2.hpp"
 #include "int3.hpp"
 #include "int4.hpp"
-#include "internal_defs.hpp"
 #include "z_magic.hpp"
 
 namespace dnnl {
 namespace impl {
 
-#ifdef DNNL_ENABLE_MEM_DEBUG
-// Export the malloc symbol (for SHARED build) or define it as weak (for STATIC
-// build) in order to replace it with a custom one from an object file at link
-// time.
-void DNNL_WEAK *malloc(size_t size, int alignment);
-#else
 void *malloc(size_t size, int alignment);
-#endif
 void free(void *p);
 
 namespace nstl {

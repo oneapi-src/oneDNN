@@ -50,7 +50,7 @@ struct bcast_strategy_test_t
     : public ::testing::TestWithParam<std::tuple<memory::dims, memory::dims,
               impl::broadcasting_strategy_t>> {};
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(bcast_strategy_test_t, TestBroadcastStrategy) {
+TEST_P(bcast_strategy_test_t, TestBroadcastStrategy) {
     const auto &dst_dims = std::get<0>(GetParam());
     const auto &rhs_arg_dims = std::get<1>(GetParam());
     ASSERT_EQ(dst_dims.size(), rhs_arg_dims.size());

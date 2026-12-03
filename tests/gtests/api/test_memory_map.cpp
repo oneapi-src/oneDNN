@@ -86,7 +86,7 @@ TEST_P(memory_map_test_c_t, MapNullMemory) {
     DNNL_CHECK(dnnl_memory_destroy(mem));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(memory_map_test_c_t, Map) {
+TEST_P(memory_map_test_c_t, Map) {
     SKIP_IF(!engine, "Engine kind is not supported.");
     SKIP_IF(is_sycl_engine(eng_kind), "Do not test C API with SYCL.");
 
@@ -149,7 +149,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_P(memory_map_test_c_t, Map) {
     DNNL_CHECK(dnnl_memory_destroy(mem_ref));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(memory_map_test_cpp_t, Map) {
+TEST_P(memory_map_test_cpp_t, Map) {
 
 #ifdef DNNL_SYCL_HIP
     SKIP_IF(true,

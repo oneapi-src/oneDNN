@@ -196,7 +196,7 @@ TEST(iface_sparse_test_t, TestSparseMDSize) {
     ASSERT_EQ(md.get_size(2), 0u);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(iface_sparse_test_t, TestSparseMemoryCreation) {
+TEST(iface_sparse_test_t, TestSparseMemoryCreation) {
     engine eng = get_test_engine();
 
     const bool is_unimplemented = (eng.get_kind() == engine::kind::gpu
@@ -241,8 +241,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(iface_sparse_test_t, TestSparseMemoryCreation) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(
-        iface_sparse_test_t, TestSparseMemorySetGetDataHandles) {
+TEST(iface_sparse_test_t, TestSparseMemorySetGetDataHandles) {
     engine eng = get_test_engine();
 
     const bool is_unimplemented = (eng.get_kind() == engine::kind::gpu

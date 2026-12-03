@@ -29,7 +29,7 @@ namespace dnnl {
 
 class ocl_memory_buffer_test_c_t : public ::testing::Test {
 protected:
-    HANDLE_EXCEPTIONS_FOR_TEST_SETUP() {
+    void SetUp() override {
         if (!find_ocl_device(CL_DEVICE_TYPE_GPU)) { return; }
 
         DNNL_CHECK(dnnl_engine_create(&engine, dnnl_gpu, 0));
@@ -65,7 +65,7 @@ class ocl_memory_buffer_test_cpp_t : public ::testing::Test {};
 
 // Use runtime agnostic API to create memory. The created memory expected to
 // contain an OpenCL buffer.
-HANDLE_EXCEPTIONS_FOR_TEST_F(ocl_memory_buffer_test_c_t, BasicInteropC) {
+TEST_F(ocl_memory_buffer_test_c_t, BasicInteropC) {
     SKIP_IF(!find_ocl_device(CL_DEVICE_TYPE_GPU),
             "OpenCL GPU devices not found.");
 
@@ -99,7 +99,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(ocl_memory_buffer_test_c_t, BasicInteropC) {
     TEST_OCL_CHECK(clReleaseMemObject(interop_ocl_mem));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_buffer_test_cpp_t, BasicInteropCpp) {
+TEST(ocl_memory_buffer_test_cpp_t, BasicInteropCpp) {
     SKIP_IF(!find_ocl_device(CL_DEVICE_TYPE_GPU),
             "OpenCL GPU devices not found.");
 
@@ -140,7 +140,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_buffer_test_cpp_t, BasicInteropCpp) {
 }
 
 // Use interop API to create memory.
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_buffer_test_cpp_t, BasicInteropCtor) {
+TEST(ocl_memory_buffer_test_cpp_t, BasicInteropCtor) {
     SKIP_IF(engine::get_count(engine::kind::gpu) == 0, "Engine not found.");
 
     engine eng(engine::kind::gpu, 0);
@@ -173,7 +173,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_buffer_test_cpp_t, BasicInteropCtor) {
     TEST_OCL_CHECK(clReleaseMemObject(ocl_mem));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_buffer_test_cpp_t, BufferMapUnmap) {
+TEST(ocl_memory_buffer_test_cpp_t, BufferMapUnmap) {
     SKIP_IF(engine::get_count(engine::kind::gpu) == 0, "Engine not found.");
 
     engine eng(engine::kind::gpu, 0);
@@ -213,8 +213,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_buffer_test_cpp_t, BufferMapUnmap) {
     TEST_OCL_CHECK(clReleaseMemObject(ocl_mem));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(
-        ocl_memory_buffer_test_cpp_t, TestSparseMemoryCreation) {
+TEST(ocl_memory_buffer_test_cpp_t, TestSparseMemoryCreation) {
     engine eng(engine::kind::gpu, 0);
     const int nnz = 12;
     memory::desc md;
@@ -273,8 +272,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(
     TEST_OCL_CHECK(clReleaseMemObject(ocl_col_indices));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(
-        ocl_memory_buffer_test_cpp_t, TestSparseMemoryMapUnmap) {
+TEST(ocl_memory_buffer_test_cpp_t, TestSparseMemoryMapUnmap) {
     engine eng(engine::kind::gpu, 0);
 
     const int nnz = 2;

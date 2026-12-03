@@ -50,8 +50,7 @@ struct binary_bcast_test_t
     : public ::testing::TestWithParam<
               std::tuple<engine::kind, memory::dims, bool>> {};
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(
-        binary_bcast_test_t, TestBinaryOptimizedBroadcast) {
+TEST_P(binary_bcast_test_t, TestBinaryOptimizedBroadcast) {
     auto engine_kind = std::get<0>(GetParam());
     SKIP_IF(engine_kind != get_test_engine_kind(),
             "Test prepared for a different engine kind");
