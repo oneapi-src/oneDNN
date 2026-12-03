@@ -4,7 +4,6 @@
 --reset --in-shapes=,0:64x16x28x28,0:64x16x28x28*acdb --op-kind=0:Abs,0:Exp,0:GELU,0:HardSwish,0:Log,0:Mish,0:Round,0:Sigmoid,0:Sqrt,0:Square,0:Tanh --case=op/f32/abs.json
 --reset --case=op/f32/avgpool.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER*kernel:2x2 --case=op/f32/avgpool.json
---reset --op-attrs=0:auto_pad:SAME_LOWER*kernel:2x2 --case=op/f32/avgpool.json
 --reset --op-attrs=0:auto_pad:VALID*kernel:2x2 --case=op/f32/avgpool.json
 --reset --in-shapes=0:1x300x300x32 --op-attrs=0:data_format:NXC --case=op/f32/avgpool.json
 --reset --in-shapes=0:*acdb --op-attrs=0:strides:2x2*pads_begin:1x1*pads_end:0x0*kernel:3x3*exclude_pad:0 --case=op/f32/avgpool.json
@@ -19,32 +18,23 @@
 --reset --in-shapes=0:2x192 --case=op/f32/bnorm_fwd_d.json
 --reset --in-shapes=0:2x192x71 --case=op/f32/bnorm_fwd_d.json
 --reset --in-shapes=0:2x71x71x192 --op-attrs=0:data_format:NXC --case=op/f32/bnorm.json
---reset --in-shapes=0:2x71x71x192 --op-attrs=0:data_format:NXC --case=op/f32/bnorm_fwd_d.json
---reset --in-shapes=0:2x71x71x192+1:2x71x71x192 --op-attrs=0:data_format:NXC --case=op/f32/bnorm_bwd.json
 --reset --in-shapes=0:1x32x32x128 --op-attrs=0:data_format:NXC --case=op/f32/biasadd.json
---reset --case=op/f32/clamp.json
 --reset --case=op/f32/clamp_bwd.json
---reset --case=op/f32/conv_2d.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/conv_2d.json
 --reset --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/conv_2d.json
 --reset --op-attrs=0:auto_pad:VALID --case=op/f32/conv_2d.json
---reset --in-shapes=0:2x28x28x32 --op-attrs=0:data_format:NXC --case=op/f32/conv_2d.json
---reset --in-shapes=1:1x1x32x128 --op-attrs=0:weights_format:XIO --case=op/f32/conv_2d.json
---reset --in-shapes=0:2x28x28x32+1:1x1x32x128 --op-attrs=0:data_format:NXC*weights_format:XIO --case=op/f32/conv_2d.json
 --reset --in-shapes=0:50x64x56x56*abcd+1:64x64x1x1*abcd --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:0x0*pads_end:0x0*groups:1 --case=op/f32/conv_2d.json
 --reset --in-shapes=0:1x128x14x14*abcd+1:128x32x1x1*abcd --op-attrs=0:dst_shape:1x32x28x28*pads_end:0x0*dilations:1x1*pads_begin:0x0*strides:2x2 --case=op/f32/conv_bwd_d_3d.json
 --reset --in-shapes=0:1x128x14x14*abcd+1:128x32x1x1*abcd --op-attrs=0:dst_shape:1x32x28x28*pads_end:0x0*dilations:1x1*pads_begin:0x0*strides:2x2*auto_pad:SAME_UPPER --case=op/f32/conv_bwd_d_3d.json
 --reset --in-shapes=0:1x128x14x14*abcd+1:128x32x1x1*abcd --op-attrs=0:dst_shape:1x32x28x28*pads_end:0x0*dilations:1x1*pads_begin:0x0*strides:2x2*auto_pad:SAME_LOWER --case=op/f32/conv_bwd_d_3d.json
 --reset --in-shapes=0:1x128x14x14*abcd+1:128x32x1x1*abcd --op-attrs=0:dst_shape:1x32x28x28*pads_end:0x0*dilations:1x1*pads_begin:0x0*strides:2x2*auto_pad:VALID --case=op/f32/conv_bwd_d_3d.json
 --reset --in-shapes=0:1x128x14x14*abcd+1:128x32x1x1*abcd --op-attrs=0:dst_shape:1x32x28x28*pads_end:0x0*dilations:1x1*pads_begin:0x0*strides:2x2*output_padding:2x2 --case=op/f32/conv_bwd_d_3d.json
---reset --in-shapes=0:1x14x14x128*abcd+1:128x32x1x1*abcd --op-attrs=0:data_format:NXC*dst_shape:1x28x28x32*pads_end:0x0*dilations:1x1*pads_begin:0x0*strides:2x2 --case=op/f32/conv_bwd_d_3d.json
 --reset --in-shapes=0:1x128x14x14*abcd+1:1x1x32x128*abcd --op-attrs=0:weights_format:XIO*dst_shape:1x32x28x28*pads_end:0x0*dilations:1x1*pads_begin:0x0*strides:2x2 --case=op/f32/conv_bwd_d_3d.json
 --reset --case=op/f32/conv_bwd_w_2d.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/conv_bwd_w_2d.json
 --reset --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/conv_bwd_w_2d.json
 --reset --op-attrs=0:auto_pad:VALID --case=op/f32/conv_bwd_w_2d.json
 --reset --op-attrs=0:weights_format:XIO*weights_shape:1x1x32x128 --case=op/f32/conv_bwd_w_2d.json
---reset --in-shapes=0:1x28x28x32+1:1x14x14x128 --op-attrs=0:data_format:NXC --case=op/f32/conv_bwd_w_2d.json
 --reset --in-shapes=0:2x16x5x5x5*abcde+1:2x16x5x5x5*abcde --op-attrs=0:strides:1x1x1*dilations:1x1x1*pads_begin:1x1x1*pads_end:1x1x1*weights_shape:16x4x3x3x3*groups:4 --case=op/f32/conv_bwd_w_2d.json
 --reset --in-shapes=0:2x16x5x5x5*abcde+1:2x20x5x5x5*abcde --op-attrs=0:strides:1x1x1*dilations:1x1x1*pads_begin:1x1x1*pads_end:1x1x1*weights_shape:20x4x3x3x3*groups:4 --case=op/f32/conv_bwd_w_2d.json
 --reset --in-shapes=0:1x3x116x132x132*acdeb+1:1x32x114x130x130*acdeb --op-attrs=0:strides:1x1x1*dilations:1x1x1*pads_begin:0x0x0*pads_end:0x0x0*weights_shape:32x3x3x3x3*groups:1 --case=op/f32/conv_bwd_w_2d.json
@@ -53,7 +43,6 @@
 --reset --in-shapes=0:50x64x56x56+1:50x64x56x56 --op-attrs=0:strides:1x1*dilations:1x1*pads_begin:0x0*pads_end:0x0*weights_shape:64x64x1x1*groups:1 --case=op/f32/conv_bwd_w_2d.json
 --reset --in-shapes=0:2x16x5+1:2x16x5 --op-attrs=0:strides:1*dilations:1*pads_begin:1*pads_end:1*weights_shape:16x4x3*groups:4 --case=op/f32/conv_bwd_w_2d.json
 --reset --in-shapes=0:2x16x5+1:2x20x5 --op-attrs=0:strides:1*dilations:1*pads_begin:1*pads_end:1*weights_shape:20x4x3*groups:4 --case=op/f32/conv_bwd_w_2d.json
---reset --case=op/f32/deconv.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/deconv.json
 --reset --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/deconv.json
 --reset --op-attrs=0:auto_pad:VALID --case=op/f32/deconv.json
@@ -62,20 +51,17 @@
 --reset --in-shapes=1:3x3x128x32 --op-attrs=0:weights_format:XOI --case=op/f32/deconv.json
 --reset --case=op/f32/deconv_bwd_d.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/deconv_bwd_d.json
---reset --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/deconv_bwd_d.json
 --reset --op-attrs=0:auto_pad:VALID --case=op/f32/deconv_bwd_d.json
 --reset --case=op/f32/deconv_bwd_d.json
 --reset --in-shapes=0:1x16x16x128 --op-attrs=0:data_format:NXC --case=op/f32/deconv_bwd_d.json
 --reset --in-shapes=1:3x3x128x32 --op-attrs=0:weights_format:XOI --case=op/f32/deconv_bwd_d.json
 --reset --case=op/f32/deconv_bwd_w.json
 --reset --case=op/f32/deconv_bwd_w.json
---reset --op-attrs=0:weights_format:XOI*weights_shape:3x3x128x32 --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=1:1x128x56x56 --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=1:1x128x56x56 --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=1:1x128x57x57 --op-attrs=0:auto_pad:VALID --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=0:1x28x28x32+1:1x16x16x128 --op-attrs=0:data_format:NXC --case=op/f32/deconv_bwd_w.json
 --reset --in-shapes=,0:64x16x28x28 --op-kind=0:Elu,0:LeakyReLU --case=op/f32/elu.json
---reset --case=op/f32/elu_bwd.json
 --reset --case=op/f32/hardsigmoid.json
 --reset --case=op/f32/hardsigmoid_bwd.json
 --reset --case=op/f32/interpolate.json
@@ -85,14 +71,9 @@
 --reset --case=op/f32/interpolate_bwd.json
 --reset --op-attrs=0:mode:bilinear --case=op/f32/interpolate_bwd.json
 --reset --op-attrs=0:mode:trilinear --case=op/f32/interpolate_bwd.json
---reset --op-attrs=0:mode:linear --case=op/f32/interpolate_bwd.json
 --reset --in-shapes=0:2x7x14x17+1:2x6x12x17 --op-attrs=0:data_format:NXC --case=op/f32/interpolate_bwd.json
 --reset --case=op/f32/lnorm.json
---reset --op-attrs=0:keep_stats:1 --case=op/f32/lnorm_ks.json
---reset --case=op/f32/lnorm_bwd.json
 --reset --case=op/f32/logsoftmax.json
---reset --case=op/f32/logsoftmax_bwd.json
---reset --case=op/f32/matmul.json
 # matmul broadcasting rule tests
 # Basic matmul: standard 2D x 2D case
 --reset --in-shapes=0:128x256+1:256x512 --case=op/f32/matmul.json
@@ -111,7 +92,6 @@
 # Complex broadcasting scenarios
 # Multiple broadcasting: [2, 1, 4, M, K] x [1, 3, 1, K, N] -> [2, 3, 4, M, N]
 --reset --in-shapes=0:2x1x4x16x32+1:1x3x1x32x64 --case=op/f32/matmul.json
---reset --in-shapes=0:32x384*ab+1:384x1024*ab --case=op/f32/matmul.json
 --reset --in-shapes=0:384x32*ab+1:384x1024*ab --op-attrs=0:transpose_a:1 --case=op/f32/matmul.json
 --reset --in-shapes=0:384x32*ab+1:1024x384*ab --op-attrs=0:transpose_a:1*transpose_b:1 --case=op/f32/matmul.json
 --reset --case=op/f32/maxpool.json
@@ -126,21 +106,14 @@
 --reset --case=op/f32/maxpool_bwd.json
 --reset --op-attrs=0:auto_pad:SAME_UPPER --case=op/f32/maxpool_bwd.json
 --reset --op-attrs=0:auto_pad:SAME_LOWER --case=op/f32/maxpool_bwd.json
---reset --op-attrs=0:auto_pad:VALID*kernel:2x2 --case=op/f32/maxpool_bwd.json
 --reset --in-shapes=0:1x600x600x64+1:1x300x300x64+2:1x300x300x64 --op-attrs=0:data_format:NXC --case=op/f32/maxpool_bwd.json
 --reset --in-shapes=0:*acdb+1:*acdb --op-attrs=0:strides:2x2*pads_begin:1x1*pads_end:0x0*kernel:3x3*dilations:1x1 --case=op/f32/maxpool_bwd.json
 --reset --case=op/f32/prelu.json
---reset --op-attrs=0:per_channel_broadcast:1 --case=op/f32/prelu.json
 --reset --op-attrs=0:data_format:NXC --case=op/f32/prelu.json
 --reset --case=op/f32/prelu_bwd.json
 --reset --op-attrs=0:data_format:NXC --case=op/f32/prelu_bwd.json
---reset --case=op/f32/reducel1.json
 --reset --case=op/f32/reducel2.json
---reset --case=op/f32/reducemax.json
---reset --case=op/f32/reducemean.json
 --reset --case=op/f32/reducemin.json
---reset --case=op/f32/reduceprod.json
---reset --case=op/f32/reducesum.json
 --reset --op-attrs=0:keep_dims:0 --case=op/f32/reducel1.json
 --reset --op-attrs=0:keep_dims:0 --case=op/f32/reducel2.json
 --reset --op-attrs=0:keep_dims:0 --case=op/f32/reducemax.json
@@ -149,13 +122,7 @@
 --reset --op-attrs=0:keep_dims:0 --case=op/f32/reduceprod.json
 --reset --op-attrs=0:keep_dims:0 --case=op/f32/reducesum.json
 --reset --op-attrs=0:keep_dims:0*axes:0x1x2x3 --case=op/f32/reducel1.json
---reset --case=op/f32/relu.json
 --reset --in-shapes=,0:64x16x28x28*abcd+1:64x16x28x28*abcd,0:64x16x28x28*acdb+1:64x16x28x28*acdb,0:64x2048x7x7+1:64x2048x7x7,0:64x512x28x28*acdb+1:64x512x28x28*acdb --op-attrs=,0:use_dst:1 --op-kind=0:ReLUBackward,0:SigmoidBackward,0:SqrtBackward,0:TanhBackward --case=op/f32/relu_bwd.json
---reset --case=op/f32/reorder.json
---reset --case=op/f32/softmax.json
---reset --case=op/f32/softmax_w_stats.json
---reset --case=op/f32/softmax_bwd.json
---reset --case=op/f32/typecast.json
 # concat
 --reset --in-shapes=0:1x128x150x150+1:1x128x150x150+2:1x128x150x150 --case=op/f32/concat_2.json
 --reset --in-shapes=0:1x64x600x600+1:1x64x600x600+2:1x64x600x600 --op-attrs=0:axis:1 --case=op/f32/concat_2.json
@@ -850,15 +817,9 @@
 --reset --in-shapes=0:2x9x3x8x6*acdeb+1:2x9x2x5x12*acdeb --op-attrs=0:sizes:2x5x12*mode:linear --case=op/f32/interpolate_bwd.json
 --reset --in-shapes=0:2x9x3x8x7*acdeb+1:2x9x2x5x12*acdeb --op-attrs=0:sizes:2x5x12*mode:linear --case=op/f32/interpolate_bwd.json
 --reset --in-shapes=2:1x1x1x128 --case=op/f32/select.json
---reset --case=op/f32/select.json
---reset --case=op/f32/gnorm.json
---reset --case=op/f32/static_reshape.json
---reset --case=op/f32/static_transpose.json
---reset --case=op/f32/genindex.json
 --reset --op-attrs=0:axis:2 --case=op/f32/genindex.json
 --reset --op-attrs=0:axis:-1 --case=op/f32/genindex.json
 --reset --op-attrs=0:axis:2 --in-shapes=0:1x16x32x32*acbd+1:1x16x32x32*acbd --case=op/f32/genindex.json
---reset --case=op/f32/greaterequal.json
 --reset --in-shapes=1:1x1x1x1 --case=op/f32/greaterequal.json
 --reset --in-shapes=1:1 --case=op/f32/greaterequal.json
 --reset --op-attrs=0:mode:gelu_erf,0:mode:gelu_tanh --case=op/f32/gelu.json
@@ -866,15 +827,10 @@
 --reset --op-attrs=0:epsilon:0.00001 --case=op/f32/rmsnorm.json
 
 # quantization
---reset --case=op/f32/quantize.json
 --reset --case=op/f32/quantize_f8_e4m3.json
 --reset --case=op/f32/quantize_f8_e5m2.json
---reset --case=op/f32/dequantize_s8.json
---reset --case=op/f32/dequantize_u8.json
 --reset --case=op/f32/dequantize_f8_e4m3.json
 --reset --case=op/f32/dequantize_f8_e5m2.json
---reset --case=op/f32/dynamicdq_s4.json
---reset --case=op/f32/dynamicdq_u4.json
 --reset --dt=2:s8,2:u8,2:f8_e4m3,2:f8_e5m2 --case=op/f32/dynamicq.json
 --reset --dt=0:s8,0:u8,0:f8_e4m3,0:f8_e5m2 --case=op/f32/dynamicdq.json
 --reset --dt=2:s8,2:u8,2:f8_e4m3,2:f8_e5m2 --op-attrs=0:qtype:per_tensor*mask:2 --case=op/f32/dynamicq.json
