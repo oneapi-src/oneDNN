@@ -1,2 +1,25 @@
+# Convolution
 --reset --case=pattern/f8/f8_conv_fwd.json
+
+# MatMul
 --reset --case=pattern/f8/f8_matmul.json
+
+# Eltwise ops
+
+# Binary ops
+
+# BatchNorm
+
+# LayerNorm
+
+# Pooling
+
+# SoftMax
+
+# Reduction
+
+# Conversion
+
+# Interpolate
+
+# Concat
