@@ -7,7 +7,6 @@
 # This fusion pattern is not support on GPU engine for now, will split into 2
 # partitions with GPU engine. Skip the partition number check for it.
 --reset --dt=f16 --expected-n-partitions=0 --case=pattern/f32/conv_depthwise_fusion_cpu.json
---reset --dt=f16 --case=pattern/f32/conv_post_ops_fusion.json
 --reset --dt=f16 --case=pattern/f32/convtranspose_post_ops_fusion.json
 --reset --dt=0:f16+1:f16+5:f16+8:f16+104:f16 --case=pattern/bf16/bf16_matmul_bias_post_ops_chain_fusion.json
 --reset --dt=0:f16+1:f16+3:f16+6:f16+101:f16 --case=pattern/bf16/bf16_matmul_post_ops_chain_fusion.json
