@@ -91,3 +91,7 @@
 # AMX relaxed accumulation used the bf16/f16 dst as the K-chunk C buffer for int8 too, which gave wrong results.
 --reset --impl=brg --dt=s8:u4:f16 --attr-acc-mode=relaxed 64x4096:4096x64_n"int8_relaxed_acc_mode"
 --reset --impl=brg --dt=u8:u8:bf16 --attr-acc-mode=any --attr-scales=wei:per_ocic:f32:128x1 64x4096:4096x64_n"int8_any_acc_mode"
+
+# 4D and 5D matmul with shared_axes binary post-op broadcasts
+--reset --dt=f32,bf16 --stag=abcd --wtag=abcd --dtag=abcd --skip-impl=ref --attr-post-ops=add:f32:3,add:f32:5,add:f32:10,add:f32:11 2x3x16x8:2x3x8x16_n"4d_shared_axes_binary_po"
+--reset --dt=f32,bf16 --stag=abcde --wtag=abced --dtag=abcde --skip-impl=ref --attr-post-ops=add:f32:3,add:f32:5,add:f32:9,add:f32:11,add:f32:14,add:f32:17,add:f32:19,add:f32:21,add:f32:25,div:f32:0+add:f32:17:abcde 2x2x4x16x8:2x2x1x8x16_n"5d_shared_axes_binary_po"
