@@ -14,13 +14,15 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <algorithm>
 #include <cstdint>
-#include <limits>
+#include <vector>
 
 #include "dnnl_test_common.hpp"
 #include "gtest/gtest.h"
 
 #include "src/common/math_utils.hpp"
+#include "src/cpu/primitive_attr_postops.hpp"
 
 namespace dnnl {
 
@@ -33,25 +35,27 @@ TEST(test_dropout_philox, BoundaryHalfwords) {
             impl::math::philox4x32_dropout(uint64_t(703), 42, 1), 0xFFFF8000u);
 }
 
-// TODO: check the decision of ref_dropout() instead of repeating its formula
-// here, once internal symbols are easier to use from unit tests.
 TEST(test_dropout_philox, BoundaryKeepDecisions) {
-    const double max = double(std::numeric_limits<uint32_t>::max());
-    const uint32_t zero
-            = impl::math::philox4x32_dropout(uint64_t(32653), 42, 1);
-    const uint32_t full = impl::math::philox4x32_dropout(uint64_t(703), 42, 1);
+    const impl::dim_t zero = 32653;
+    const impl::dim_t full = 703;
+    // ref_dropout() writes the decision at mask[idx].
+    std::vector<uint8_t> mask(std::max(zero, full) + 1);
+    const auto keeps = [&](impl::dim_t idx, float p) {
+        impl::cpu::ref_dropout(1.f, mask.data(), idx, p, 42, 1);
+        return mask[idx] != 0;
+    };
 
     // p = 0 keeps every element, including the one that draws 0.
-    EXPECT_TRUE(zero > max * 0.0);
-    EXPECT_TRUE(full > max * 0.0);
+    EXPECT_TRUE(keeps(zero, 0.f));
+    EXPECT_TRUE(keeps(full, 0.f));
 
     // p = 0.99999 can still keep an element, the one that draws 0xFFFF.
-    EXPECT_FALSE(zero > max * 0.99999f);
-    EXPECT_TRUE(full > max * 0.99999f);
+    EXPECT_FALSE(keeps(zero, 0.99999f));
+    EXPECT_TRUE(keeps(full, 0.99999f));
 
     // p = 1 drops every element.
-    EXPECT_FALSE(zero > max * 1.f);
-    EXPECT_FALSE(full > max * 1.f);
+    EXPECT_FALSE(keeps(zero, 1.f));
+    EXPECT_FALSE(keeps(full, 1.f));
 }
 
 } // namespace dnnl

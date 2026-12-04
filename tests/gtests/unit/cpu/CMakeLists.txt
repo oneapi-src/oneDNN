@@ -15,6 +15,14 @@
 #===============================================================================
 
 
+set(DIR ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_unit_test(cpu dropout_philox
+    FILTERS
+        test_dropout_philox.*
+    SOURCES
+        ${DIR}/test_dropout_philox.cpp)
+
 if(DNNL_TARGET_ARCH STREQUAL "X64")
     add_subdirectory(x64)
 endif()

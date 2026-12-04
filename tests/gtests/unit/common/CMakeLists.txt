@@ -38,11 +38,6 @@ add_unit_test(common dnnl_threading
         *test_parallel_nd_t.*
     SOURCES
         ${DIR}/test_dnnl_threading.cpp)
-add_unit_test(common dropout_philox
-    FILTERS
-        test_dropout_philox.*
-    SOURCES
-        ${DIR}/test_dropout_philox.cpp)
 add_unit_test(common env_vars_dnnl
     FILTERS
         dnnl_*var_test.*
