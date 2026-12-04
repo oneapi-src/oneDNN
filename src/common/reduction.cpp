@@ -68,15 +68,15 @@ status_t reduction_desc_init(reduction_desc_t *reduction_desc,
             VERBOSE_INCONSISTENT_NDIMS_WITH_VALS, "src", "dst", src_desc->ndims,
             dst_desc->ndims);
 
+    bool dst_has_unit_dim = false;
     for (auto d = 0; d < src_desc->ndims; ++d) {
         const auto dst_dim_d = dst_desc->dims[d];
+        dst_has_unit_dim = dst_has_unit_dim || dst_dim_d == 1;
         VCHECK_RED(one_of(dst_dim_d, 1, src_desc->dims[d]),
                 VERBOSE_INCONSISTENT_DIM, "src", d, "dst", d);
     }
 
-    // reduction primitive doesn't support identity operation
-    VCHECK_RED(!array_cmp(src_desc->dims, dst_desc->dims, src_desc->ndims),
-            VERBOSE_INCONSISTENT_DIM, "src", -1, "dst", -1);
+    VCHECK_RED(dst_has_unit_dim, "dst has no reduction dimension of size 1");
 
     VCHECK_RED(src_desc->format_kind == format_kind::blocked,
             VERBOSE_UNSUPPORTED_TAG_S, "src");

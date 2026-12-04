@@ -64,6 +64,8 @@ struct ref_reduction_t : public gpu::generic::sycl::primitive_t {
                     && src_wrap.is_plain() && dst_wrap.is_plain()
                     && src_wrap.is_dense() && dst_wrap.is_dense()
                     && src_wrap.ndims() == dst_wrap.ndims()
+                    && !impl::utils::array_cmp(
+                            src_wrap.dims(), dst_wrap.dims(), src_wrap.ndims())
                     && src_wrap.ndims() <= xpu::sycl::md_t::max_dims
                     && md_dims_in_range(src_md()) && md_dims_in_range(dst_md())
                     && check_work_amount(src_wrap);

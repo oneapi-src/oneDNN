@@ -102,8 +102,6 @@ void compute_ref(const base_prb_t *base_prb, dir_t dir, const args_t &args,
         }
     }
 
-    if (reduce_size == 1) return;
-
     auto v_po_masks = prb->attr.post_ops.get_po_masks(prb->ndims);
     benchdnn_parallel_nd(idle_size, [&](int64_t f) {
         dims_t idle_pos = off2dims_idx(dst_dims, f);

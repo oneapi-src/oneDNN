@@ -139,10 +139,10 @@ using tag = memory::format_tag;
 
 static auto expected_failures = []() {
     return ::testing::Values(
-            // The same src and dst dims
+            // The same src and dst dims with no size-1 dim
             reduction_test_params_t {tag::nchw, tag::nchw,
-                    algorithm::reduction_sum, 0.0f, 0.0f, {1, 1, 1, 4},
-                    {1, 1, 1, 4}, true, dnnl_invalid_arguments},
+                    algorithm::reduction_sum, 0.0f, 0.0f, {2, 3, 4, 5},
+                    {2, 3, 4, 5}, true, dnnl_invalid_arguments},
             // not supported alg_kind
             reduction_test_params_t {tag::nchw, tag::nchw,
                     algorithm::eltwise_relu, 0.0f, 0.0f, {1, 1, 1, 4},
@@ -193,6 +193,10 @@ static auto simple_cases = []() {
             reduction_test_params_t {tag::nchw, tag::nchw,
                     algorithm::reduction_max, 0.0f, 0.0f, {1, 1, 4, 4},
                     {1, 1, 1, 4}},
+            // Reduction over size-1 dims only
+            reduction_test_params_t {tag::nchw, tag::nchw,
+                    algorithm::reduction_sum, 0.0f, 0.0f, {1, 2, 4, 1},
+                    {1, 2, 4, 1}},
             reduction_test_params_t {tag::nChw16c, tag::nChw16c,
                     algorithm::reduction_min, 0.0f, 0.0f, {4, 4, 4, 4},
                     {1, 4, 4, 4}},
