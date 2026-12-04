@@ -23,6 +23,7 @@
 #include "cpu/x64/injectors/jit_uni_binary_injector.hpp"
 #include "cpu/x64/jit_brgemm_conv.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -77,8 +78,10 @@ void brgemm_convolution_fwd_base_t::pd_t::init_batch(dim_t icc,
         const dim_t *const __restrict kw_bottom_vpads, dim_t kd_b, dim_t kd_e,
         dim_t kh_b, dim_t kh_e, dim_t kw_b, dim_t kw_e, dim_t &k_l,
         brgemm_batch_element_t *brg_batch) const {
-    const char *ptrA {nullptr};
-    const char *ptrB {nullptr};
+    uintptr_t ptrA {0};
+    uintptr_t ptrB {0};
+    const auto src_base_u = reinterpret_cast<uintptr_t>(src_base);
+    const auto wei_base_u = reinterpret_cast<uintptr_t>(wei_base);
     const auto &jcp = jcp_;
 
     assert(IMPLICATION(jcp.is_relo(), kw_b == 0));
@@ -100,8 +103,8 @@ void brgemm_convolution_fwd_base_t::pd_t::init_batch(dim_t icc,
         const auto src_base_shift = jcp.exec_type == exec_trans
                 ? (jcp.copy_block_only ? 0 : (i_icb * pbuf_d_sz))
                 : ic_off;
-        const auto src_base_ic = src_base + src_base_shift * src_dsz;
-        const auto wei_base_ic = wei_base + wei_ic * wei_ic_offset;
+        const auto src_base_ic = src_base_u + src_base_shift * src_dsz;
+        const auto wei_base_ic = wei_base_u + wei_ic * wei_ic_offset;
         const auto need_A_B = (jcp.use_uker && jcp.brg_type == brgemm_offs)
                 || jcp.brg_type == brgemm_static_offs;
 
@@ -130,12 +133,14 @@ void brgemm_convolution_fwd_base_t::pd_t::init_batch(dim_t icc,
                     }
 
                     if (jcp.brg_type == brgemm_addr) {
-                        brg_batch[b_idx].ptr.A = A_addr;
-                        brg_batch[b_idx].ptr.B = B_addr;
+                        brg_batch[b_idx].ptr.A
+                                = reinterpret_cast<const char *>(A_addr);
+                        brg_batch[b_idx].ptr.B
+                                = reinterpret_cast<const char *>(B_addr);
                     } else if (jcp.brg_type == brgemm_offs
                             || jcp.brg_type == brgemm_static_offs) {
-                        brg_batch[b_idx].offset.A = (dim_t)A_addr - (dim_t)ptrA;
-                        brg_batch[b_idx].offset.B = (dim_t)B_addr - (dim_t)ptrB;
+                        brg_batch[b_idx].offset.A = (dim_t)(A_addr - ptrA);
+                        brg_batch[b_idx].offset.B = (dim_t)(B_addr - ptrB);
                     }
                     if (jcp.max_vpad != 0) {
                         brg_batch[b_idx].vvpad.top = kw_top_vpads[kw];
