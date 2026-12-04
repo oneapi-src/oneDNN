@@ -180,11 +180,12 @@ status_t grouped_matmul_attr_check(
     const bool is_var_K = src_d.is_grouped_desc() && wei_d.is_grouped_desc();
 
     // Grouped matmul variable M supports scales, zero points, woq, and post-ops
-    // Variable K supports scales only
-    auto allowed_mask = smask_t::scales_data_type | smask_t::scales_groups;
+    // Variable K supports scales and binary post-ops
+    auto allowed_mask = smask_t::scales_data_type | smask_t::scales_groups
+            | smask_t::post_ops;
     if (!is_var_K)
         allowed_mask |= smask_t::fpmath_mode | smask_t::zero_points_data_type
-                | smask_t::zero_points_groups | smask_t::post_ops;
+                | smask_t::zero_points_groups;
     VCHECK_MATMUL_UNIMPL(
             attr->has_default_values(allowed_mask, desc.dst_desc.data_type),
             VERBOSE_UNSUPPORTED_ATTR);
@@ -302,13 +303,13 @@ status_t grouped_matmul_attr_check(
             VERBOSE_INCONSISTENT_DIM, "wei_scale_group_k", (int)wei_gK,
             "wei_zp_group_k", (int)wei_zp_gK);
 
-    // Post-ops: only eltwise and binary_mul are supported
+    // Post-ops: only eltwise (variable M) and binary_mul are supported
     const memory_desc_wrapper dst_d(&desc.dst_desc);
     const auto &po = attr->post_ops_;
     for (int i = 0; i < po.len(); ++i) {
         const auto &e = po.entry_[i];
-        VCHECK_MATMUL_UNIMPL(
-                e.is_eltwise() || e.is_binary(), VERBOSE_UNSUPPORTED_POSTOP);
+        VCHECK_MATMUL_UNIMPL((e.is_eltwise() && !is_var_K) || e.is_binary(),
+                VERBOSE_UNSUPPORTED_POSTOP);
 
         if (e.is_binary()) {
             VCHECK_MATMUL_UNIMPL(e.binary.alg == alg_kind::binary_mul,
@@ -324,9 +325,9 @@ status_t grouped_matmul_attr_check(
             VCHECK_MATMUL_UNIMPL(utils::one_of(bin_N, 1, N),
                     VERBOSE_INCONSISTENT_MDS, "binary post-op", "dst");
             if (src1_d.is_grouped_desc()) {
-                // Validate grouped binary post-op descriptor:
-                // G, variable dim and total must match dst
-                VCHECK_MATMUL_UNIMPL(src1_d.dims()[0] == G
+                // Validate grouped binary post-op descriptor: dst is grouped
+                // too (variable M), with the same G, variable dim and total
+                VCHECK_MATMUL_UNIMPL(!is_var_K && src1_d.dims()[0] == G
                                 && src1_d.grouped_variable_dim()
                                         == dst_d.grouped_variable_dim()
                                 && src1_d.grouped_total()
@@ -336,8 +337,9 @@ status_t grouped_matmul_attr_check(
                 VCHECK_MATMUL_UNIMPL(src1_d.strides()[src1_d.ndims() - 1] == 1,
                         VERBOSE_UNSUPPORTED_TENSOR_LAYOUT, "binary post-op");
             } else {
-                // Validate dense binary post-op descriptor: constant
-                // along the variable dim, e.g., [G, 1, 1] (NVFP4) or [1, 1, N]
+                // Validate dense binary post-op descriptor: constant along M
+                // (the variable dim for variable M), e.g., [G, 1, 1] (NVFP4)
+                // or [1, 1, N]
                 VCHECK_MATMUL_UNIMPL(utils::one_of(src1_d.dims()[0], 1, G)
                                 && src1_d.dims()[src1_d.ndims() - 2] == 1,
                         VERBOSE_INCONSISTENT_MDS, "binary post-op", "dst");

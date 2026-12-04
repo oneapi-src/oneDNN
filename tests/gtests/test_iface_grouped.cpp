@@ -674,7 +674,8 @@ TEST(iface_grouped_test_t, TestGroupedVarKUnsupportedAttr) {
     // Default attributes are supported
     EXPECT_NO_THROW(matmul::primitive_desc(eng, src_md, wei_md, dst_md));
 
-    // Only scales are supported for variable K, see TestGroupedMatmulScales
+    // Scales (see TestGroupedMatmulScales) and binary_mul post-ops are
+    // supported for variable K
     // Zero points
     {
         primitive_attr attr;
@@ -683,7 +684,7 @@ TEST(iface_grouped_test_t, TestGroupedVarKUnsupportedAttr) {
                 dnnl::error);
     }
 
-    // Post-ops
+    // Eltwise post-ops
     {
         post_ops po;
         po.append_eltwise(algorithm::eltwise_swish, 1.f, 0.f);
@@ -691,6 +692,17 @@ TEST(iface_grouped_test_t, TestGroupedVarKUnsupportedAttr) {
         attr.set_post_ops(po);
         EXPECT_THROW(matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr),
                 dnnl::error);
+    }
+
+    // binary_mul with a dense per-group tensor, e.g., the NVFP4 global scale
+    {
+        post_ops po;
+        po.append_binary(algorithm::binary_mul,
+                memory::desc({ngroups, 1, 1}, dt::f32, tag::abc));
+        primitive_attr attr;
+        attr.set_post_ops(po);
+        EXPECT_NO_THROW(
+                matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr));
     }
 }
 
