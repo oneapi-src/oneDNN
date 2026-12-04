@@ -1998,16 +1998,9 @@ status_t init_jcp(jit_brgemm_conv_conf_t &jcp, cpu_isa_t isa,
             IMPLICATION(jcp.wei_dt == f8_e5m2,
                     mayiuse(avx512_core_amx_fp16) || mayiuse(avx10_2)),
             VERBOSE_ISA_DT_MISMATCH);
-    const bool is_f32
-            = utils::everyone_is(f32, jcp.src_dt, jcp.wei_dt, jcp.dst_dt);
     VDISPATCH_CONV_IC(
-            IMPLICATION(is_f32, one_of(isa, avx512_core, avx2) || jcp.is_bf32),
-            VERBOSE_ISA_DT_MISMATCH);
-    VDISPATCH_CONV_IC(
-            IMPLICATION(jcp.is_f32_f16, one_of(isa, avx512_core, avx2)),
-            VERBOSE_ISA_DT_MISMATCH);
-    VDISPATCH_CONV_IC(
-            IMPLICATION(jcp.is_f32_bf16, one_of(isa, avx512_core, avx2)),
+            IMPLICATION(jcp.src_dt == f32,
+                    one_of(isa, avx512_core, avx2) || jcp.is_bf32),
             VERBOSE_ISA_DT_MISMATCH);
 
     if (jcp.is_fp8_convert && !is_amx(jcp.isa)) {

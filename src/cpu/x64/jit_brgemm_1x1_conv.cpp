@@ -233,6 +233,9 @@ status_t brgemm_1x1_convolution_fwd_base_t::pd_t::init_brgemm_desc() {
         CHECK(brgemm_desc_set_postops(
                 &brg, attr(), &dst_md_, LDD, jcp_.bia_dt));
         CHECK(brgemm_desc_finalize(&brg));
+        VDISPATCH_CONV_IC(IMPLICATION(brgemm_convolution_utils::is_amx(jcp_.isa),
+                                  brg.is_tmm),
+                VERBOSE_ISA_DT_MISMATCH);
 
         jcp_.amx_buf_size_per_thread = nstl::max<dim_t>(
                 brg.get_wsp_buffer_size(), jcp_.amx_buf_size_per_thread);
