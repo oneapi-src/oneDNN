@@ -153,6 +153,14 @@ void jit_generator_t::uni_fadd_reduce(const SReg &dst, const VReg4S &src) {
     faddp(vreg_dst.s2, vreg_dst.s2, vreg_dst.s2);
 }
 
+void jit_generator_t::uni_fmaxv(const SReg &dst, const ZRegS &src) {
+    fmaxv(dst, P_ALL_ONE / T_z, src);
+}
+
+void jit_generator_t::uni_fmaxv(const SReg &dst, const VReg4S &src) {
+    fmaxv(dst, src);
+}
+
 void jit_generator_t::uni_fcvtzs(const VReg4S &d, const VReg4S &s) {
     fcvtzs(d, s);
 }
@@ -182,6 +190,16 @@ void jit_generator_t::float_point_fused_multiply_add(
 void jit_generator_t::float_point_fused_multiply_add(
         const VReg &dst_vmm, const VReg &src1_vmm, const VReg &src2_vmm) {
     fmla(dst_vmm.s, src1_vmm.s, src2_vmm.s);
+}
+
+void jit_generator_t::uni_fmls(
+        const ZRegS &dst_vmm, const ZRegS &src1_vmm, const ZRegS &src2_vmm) {
+    fmls(dst_vmm, P_ALL_ONE / T_m, src1_vmm, src2_vmm);
+}
+
+void jit_generator_t::uni_fmls(
+        const VReg4S &dst_vmm, const VReg4S &src1_vmm, const VReg4S &src2_vmm) {
+    fmls(dst_vmm, src1_vmm, src2_vmm);
 }
 
 void jit_generator_t::uni_fmax(

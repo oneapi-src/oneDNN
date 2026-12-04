@@ -44,15 +44,14 @@ const std::map<pk_impl_key_t, std::vector<impl_list_item_t>> &impl_list_map() {
     static std::map<pk_impl_key_t, std::vector<impl_list_item_t>> the_map =  REG_SOFTMAX_P({
         {{forward}, {
             CPU_INSTANCE_X64(jit_uni_softmax_fwd_t)
-            CPU_INSTANCE_AARCH64(jit_uni_softmax_fwd_t<sve>)
-            CPU_INSTANCE_AARCH64(jit_uni_softmax_fwd_t<asimd>)
+            CPU_INSTANCE_AARCH64(jit_uni_softmax_fwd_t)
             CPU_INSTANCE_RV64(rvv_softmax_fwd_t)
             CPU_INSTANCE(ref_softmax_fwd_t)
             nullptr,
         }},
         {{backward}, REG_BWD_PK({
             CPU_INSTANCE_X64(jit_uni_softmax_bwd_t)
-            CPU_INSTANCE_AARCH64(jit_uni_softmax_bwd_t<sve>)
+            CPU_INSTANCE_AARCH64(jit_uni_softmax_bwd_t)
             CPU_INSTANCE(ref_softmax_bwd_t)
             nullptr,
         })},

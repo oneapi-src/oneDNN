@@ -333,12 +333,16 @@ private:
 
                     // asimd does not have predicated subtraction resulting in
                     // unwanted values in the dst. E.g, if we have a tail size
-                    // of two we get:
-                    // [s1, s2, 0, 0] - [m, m, m, m] = [s1 - m, s2 - m, -m, -m]
+                    // of one we would get:
+                    // [s1, 0, 0, 0] - [m, m, m, m] = [s1 - m, -m, -m, -m]
                     //
                     // To deal with the extra -m elements in the tail mask we
-                    // use ext to replace the zeros with +m: [s1, s2, +m, +m] -
-                    // [m, m, m, m] = [s1 - m, s2 - m, 0, 0]
+                    // use ext to replace the zeros with +m. This permutes the
+                    // vector but it doesn't matter since we do a horizontal
+                    // reduction after squaring.
+                    //
+                    //   permuted_data  -    mean      =  permuted_answer
+                    // [+m, +m, +m, s1] - [m, m, m, m] = [0, 0, 0, s1 - m]
                     //
                     // In SVE this can be achieved directly with predicated
                     // subtraction.
