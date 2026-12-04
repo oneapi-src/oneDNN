@@ -1569,6 +1569,13 @@ status_t init_nest_confs(
             IMPLICATION(!is_tmul, !conf.nest_with_post_ops.store.convert_acc),
             VERBOSE_UNSUPPORTED_DT);
 
+    // TODO: accept the rows converted to `dt_d` on the TMUL compute path once
+    // their row work is spread over the tile multiplications of the next
+    // block, as the uker does. Without that the uker is faster.
+    VCONDCHECK_BRGEMM_IR(
+            IMPLICATION(is_tmul, !conf.nest_with_post_ops.store.convert_acc),
+            VERBOSE_UNSUPPORTED_FEATURE, "D conversion on tiles");
+
     // Only the TMUL compute path takes a bf16 bias so far.
     VCONDCHECK_BRGEMM_IR(IMPLICATION(!is_tmul && brg.with_bias,
                                  brg.dt_bias == data_type::f32),
