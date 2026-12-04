@@ -442,7 +442,7 @@ attr.set_scales(DNNL_ARG_WEIGHTS, (1 << 0) | (1 << 1) | (1 << 2),
 ~~~
 
 K-grouped source and weight scales for the variable-K variant (e.g., MXFP8
-with block size 32):
+or MXFP4 with block size 32):
 ~~~cpp
 // Source {num_groups, M, *} and weights {num_groups, *, N} are grouped along K
 attr.set_scales(DNNL_ARG_SRC, (1 << 0) | (1 << 1) | (1 << 2), {1, 32},
@@ -464,15 +464,17 @@ auto bias_md = memory::desc({num_groups, 1, N},
 #### Post-ops Support
 
 Post-ops for grouped GEMM follow the same API as regular matmul.
-Any eltwise algorithm and binary multiplication post-ops are supported.
+Any eltwise algorithm and binary multiplication post-ops are supported for the
+variable-M variant. The variable-K variant supports binary multiplication
+post-ops with dense tensors only.
 
 Binary post-op tensors are 3D as the destination and accept both dense and
 grouped memory descriptors. A tensor that varies along the variable dimension
 is grouped, `{num_groups, *, N}` or `{num_groups, *, 1}`, with the default
 layout. It has the destination total and is addressed like the destination,
 so its offsets must be equal to the destination offsets. A dense tensor is
-constant along the variable dimension: `[num_groups, 1, N]`, or with
-`num_groups` or `N` replaced by 1.
+constant along M, the variable dimension of the variable-M variant:
+`[num_groups, 1, N]`, or with `num_groups` or `N` replaced by 1.
 
 SiLU and element-wise matrix multiplication as post-op:
 ~~~cpp
@@ -498,7 +500,8 @@ po.append_binary(algorithm::binary_mul, routing_md);
 attr.set_post_ops(po);
 ~~~
 
-Binary multiply with per-group broadcast (one value per expert):
+Binary multiply with per-group broadcast (one value per expert), e.g., the
+NVFP4 per-group global scale in both variants:
 ~~~cpp
 // [num_groups, 1, 1] tensor, one scalar per expert
 auto scale_md = memory::desc({num_groups, 1, 1},
@@ -573,14 +576,14 @@ The following are supported:
   [scales applied before zero-points](@ref dgaq_sbzp) (`static_sbzp`) for the
   variable-M variant only. A common weights zero point is not supported in this
   mode.
-- Post-ops (variable-M variant only): eltwise and binary multiplication
-  post-ops are supported. Binary post-op
-  tensors accept both dense and grouped memory descriptors.
+- Post-ops: eltwise (variable-M variant only) and binary multiplication
+  post-ops are supported. Binary post-op tensors accept both dense and grouped
+  (variable-M variant only) memory descriptors.
   Common patterns include `eltwise_swish` (SiLU) or
   `eltwise_gelu_tanh` / `eltwise_gelu_erf` (GELU) for the gate activation,
   `binary_mul` with a grouped `{num_groups, *, N}` or `{num_groups, *, 1}`
   tensor, and a dense `[num_groups, 1, 1]` tensor for a per-group global scale
-  (e.g. NVFP4). Dense tensors must be constant along the variable dimension.
+  (e.g. NVFP4). Dense tensors must be constant along M.
   For grouped binary tensors, the total and the per-group offsets must match
   the grouped dst, and the layout must be the default one.
 
@@ -599,7 +602,7 @@ The following combinations of data types for source, destination, weights, and b
 | f32, bf16, f16   | u8, s8, s4, u4, u3 (1) | f32, bf16, f16 | f32, bf16, f16 |
 | u8, s8           | u8, s8, s4, u4         | f32, bf16, f16 | f32, bf16, f16 |
 
-The variable-K variant supports the first two rows only, with source,
+The variable-K variant supports the first three rows only, with source,
 weights, and destination of the same type in the first row, and no bias.
 
 Footnotes:
