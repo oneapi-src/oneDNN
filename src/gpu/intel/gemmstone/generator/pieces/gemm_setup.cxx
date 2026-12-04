@@ -1987,8 +1987,11 @@ bool Generator<hw>::gemmAccumulateCSetup(GEMMProblem &problem, GEMMStrategy &str
         divDown(i0q, inI0Q, problem.aqGroupM, strategy, state);
         if (inI0S == inI0Q)
             i0qLate = i0q;
-        else
-            divDown(i0qLate, i0qLate, problem.aqGroupM, strategy, state);
+        else {
+            // Don't clobber state.i0 in place -- it is still needed later (e.g. post-op src1 offsets).
+            if (i0qLate == state.i0) i0qLate = state.ra.alloc_sub<uint32_t>();
+            divDown(i0qLate, inI0S, problem.aqGroupM, strategy, state);
+        }
     }
 
     if (problem.bqGroupN > 1 && (bo2D || bs2D)) {
@@ -1997,8 +2000,11 @@ bool Generator<hw>::gemmAccumulateCSetup(GEMMProblem &problem, GEMMStrategy &str
         divDown(j0q, inJ0Q, problem.bqGroupN, strategy, state);
         if (inJ0S == inJ0Q)
             j0qLate = j0q;
-        else
-            divDown(j0qLate, j0qLate, problem.bqGroupN, strategy, state);
+        else {
+            // Don't clobber state.j0 in place -- it is still needed later (e.g. post-op src1 offsets).
+            if (j0qLate == state.j0) j0qLate = state.ra.alloc_sub<uint32_t>();
+            divDown(j0qLate, inJ0S, problem.bqGroupN, strategy, state);
+        }
     }
 
     auto setupQAddr = [&](Type T, vector<RegisterRange> &addrs, const RegisterLayout &layout,
