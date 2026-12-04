@@ -68,3 +68,13 @@
 --dt=u8:s8:s8  --batch=shapes_googlenet_v3
 --dt=u8:s8:s32 --batch=shapes_alexnet
 --dt=u8:s8:s32 --batch=shapes_tails
+
+# Scales and bias in the post-ops kernel
+# The output rows that fall fully into the padding are written by the
+# post-ops kernel.
+--reset
+--skip-impl=ref,x64:gemm      # ! test jit version only
+--dir=FWD_B
+--dt=u8:s8:u8,s8:s8:f32
+--attr-scales=src:common:0.25,wei:per_oc,src:common:0.25+wei:per_oc+dst:common:2,src:common:0.5+dst:common:2
+mb1ic32ih4iw4oc37oh8ow8kh3kw3ph3pw3
