@@ -585,7 +585,17 @@ void Generator<hw>::gemmDequantizeOperation(bool doA, Type T, Type Tq, BinaryOp 
                         add(simd, data(strided), data(strided), -qdata(strideq));
                     break;
                 case BinaryOp::Mul:
-                    emul(simd, data(strided), data(strided), qdata(strideq), strategy, state);
+                    // Mixed mode: packed bf16 must start at sub-GRF offset 0 or 16. Otherwise, apply scales in
+                    //  an aligned temporary.
+                    if (bfMixed && strided == 1 && data.getOffset() % 16) {
+                        auto temp = state.ra.alloc();
+                        auto dataUW = data.reinterpret(0, DataType::uw);
+                        mov(simd, temp.uw(0)(1), dataUW(1));
+                        emul(simd, temp.bf(0)(1), temp.bf(0)(1), qdata(strideq), strategy, state);
+                        mov(simd, dataUW(1), temp.uw(0)(1));
+                        state.ra.safeRelease(temp);
+                    } else
+                        emul(simd, data(strided), data(strided), qdata(strideq), strategy, state);
                     break;
                 case BinaryOp::ScaleSub:
                     if (T != Type::f16) stub();
