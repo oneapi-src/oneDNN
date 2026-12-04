@@ -71,6 +71,7 @@ struct gen_desc_t {
     const gemmstone::GEMMStrategy *strategy() const { return &strategy_; }
     std::string str() const;
     const std::string &resolved_str() const { return resolved_str_; }
+    const std::string &generated_str() const { return generated_str_; }
     // Kernel identity, 16 hex digits: serialize() bytes and the launch k0/wgK.
     std::string hash() const;
 
@@ -131,6 +132,7 @@ protected:
 
     std::string kernel_override_;
     std::string resolved_str_;
+    std::string generated_str_;
     std::string reject_reason_;
     // The nocopy driver launches k-blocks with beta = 1 after the first,
     // so beta must be a runtime argument when k spans several blocks.

@@ -381,7 +381,9 @@ struct gemm_t : public primitive_t {
         }
 
         status_t query(query_t what, int idx, void *result) const override {
-            if (what == query::gpu_kernel_count && gemm_pd_)
+            if ((what == query::gpu_kernel_count
+                        || what == query::gpu_kernel_string)
+                    && gemm_pd_)
                 return gemm_pd_->query(what, idx, result);
             return matmul::pd_t::query(what, idx, result);
         }

@@ -19,7 +19,6 @@
 #include "common/c_types_map.hpp"
 #include "common/primitive_desc_iface.hpp"
 #include "common/utils.hpp"
-
 using namespace dnnl::impl;
 using namespace dnnl::impl::gpu::intel;
 
@@ -42,6 +41,18 @@ extern "C" dnnl_status_t DNNL_API dnnl_impl_gpu_intel_get_kernel_count(
 
     if (pd->query(query::gpu_kernel_count, 0, count) != status::success)
         *count = -1;
+    return status::success;
+}
+
+// Returns the selected GEMM kernel string, or nullptr if the implementation
+// does not provide one. The pointer remains valid while the primitive
+// descriptor is alive.
+extern "C" dnnl_status_t DNNL_API dnnl_impl_gpu_intel_get_kernel_string(
+        const_dnnl_primitive_desc_t pd, const char **kernel) {
+    if (utils::any_null(pd, kernel)) return status::invalid_arguments;
+
+    if (pd->query(query::gpu_kernel_string, 0, kernel) != status::success)
+        *kernel = nullptr;
     return status::success;
 }
 #endif // DNNL_DEV_MODE

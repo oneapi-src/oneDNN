@@ -534,6 +534,7 @@ status_t gen_desc_t::finalize(
     }
 
     driver_info_ = driver_info_of(strategy_);
+    generated_str_ = dump_kernel(hw_, problem_, strategy_);
 
     return status::success;
 }

@@ -499,6 +499,11 @@ struct gen_t : public primitive_t {
                     *(int *)result = kernel_count_;
                     break;
                 }
+                case (int)query::gpu_kernel_string: {
+                    *(const char **)result
+                            = kernel_desc_.generated_str().c_str();
+                    break;
+                }
                 default: return gemm::pd_t::query(what, idx, result);
             }
             return status::success;
