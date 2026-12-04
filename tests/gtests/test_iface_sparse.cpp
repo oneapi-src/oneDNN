@@ -14,6 +14,8 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <limits>
+
 #include "dnnl_test_common.hpp"
 #include "gtest/gtest.h"
 
@@ -103,6 +105,25 @@ TEST(iface_sparse_test_t, TestSparseMDQueries) {
     const memory::dims dims = {64, 128};
     const memory::data_type data_type = dt::f32;
 
+    // The C API is used for the out-of-range checks below because the C++
+    // wrapper maps any error to `undef`, which is indistinguishable from an
+    // out-of-bounds read that happens to return zero.
+    auto query_dt = [](const memory::desc &md, int index) {
+        dnnl_data_type_t qdt;
+        return dnnl_memory_desc_query_v2(
+                md.get(), dnnl_query_data_type, index, &qdt);
+    };
+    auto query_nnz = [](const memory::desc &md, int index) {
+        dnnl_dim_t qnnz;
+        return dnnl_memory_desc_query_v2(
+                md.get(), dnnl_query_nnz_s64, index, &qnnz);
+    };
+    auto query_nhandles = [](const memory::desc &md, int index) {
+        int qnhandles;
+        return dnnl_memory_desc_query_v2(
+                md.get(), dnnl_query_num_handles_s32, index, &qnhandles);
+    };
+
     memory::desc md;
 
     // CSR.
@@ -117,6 +138,17 @@ TEST(iface_sparse_test_t, TestSparseMDQueries) {
     ASSERT_EQ(md.get_sparse_encoding(), memory::sparse_encoding::csr);
     ASSERT_EQ(md.get_data_type(1), indices_dt);
     ASSERT_EQ(md.get_data_type(2), pointers_dt);
+    // The data type can be queried for every handle the encoding defines and
+    // for nothing past it, instead of reading out of bounds.
+    ASSERT_EQ(md.get_num_handles(), 3);
+    ASSERT_EQ(query_dt(md, 3), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, 1 << 20), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, -1), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, std::numeric_limits<int>::min()),
+            dnnl_invalid_arguments);
+    // A negative index is rejected for every query, not only for `data_type`.
+    ASSERT_EQ(query_nnz(md, -1), dnnl_invalid_arguments);
+    ASSERT_EQ(query_nhandles(md, -1), dnnl_invalid_arguments);
 
     // COO.
     ASSERT_NO_THROW(md = memory::desc::coo(dims, data_type, nnz, indices_dt));
@@ -129,6 +161,12 @@ TEST(iface_sparse_test_t, TestSparseMDQueries) {
     ASSERT_EQ(md.get_sparse_encoding(), memory::sparse_encoding::coo);
     ASSERT_EQ(md.get_data_type(1), indices_dt);
     ASSERT_EQ(md.get_data_type(2), indices_dt);
+    // All COO index buffers share one metadata type, but the bound is still
+    // the number of handles.
+    ASSERT_EQ(md.get_num_handles(), 3);
+    ASSERT_EQ(query_dt(md, 3), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, 1 << 20), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, -1), dnnl_invalid_arguments);
 
     // Packed.
     ASSERT_NO_THROW(md = memory::desc::packed(dims, data_type, nnz));
@@ -139,6 +177,16 @@ TEST(iface_sparse_test_t, TestSparseMDQueries) {
 
     ASSERT_EQ(md.get_nnz(), nnz);
     ASSERT_EQ(md.get_sparse_encoding(), memory::sparse_encoding::packed);
+    // The packed encoding defines no metadata types, so only the values data
+    // type can be queried even though it has three handles.
+    ASSERT_EQ(md.get_num_handles(), 3);
+    ASSERT_EQ(query_dt(md, 1), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, 2), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, 3), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, 1 << 20), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, -1), dnnl_invalid_arguments);
+    ASSERT_EQ(query_dt(md, std::numeric_limits<int>::min()),
+            dnnl_invalid_arguments);
 }
 
 TEST(iface_sparse_test_t, TestSparseMDSize) {

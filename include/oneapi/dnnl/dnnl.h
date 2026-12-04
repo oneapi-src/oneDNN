@@ -1464,7 +1464,10 @@ dnnl_status_t DNNL_API dnnl_memory_desc_query(
 ///     #dnnl_query_data_type to specify which data type is being queried.
 ///     The main data type (data type of values) has always index 0. For other
 ///     indices please refer to the API for creating a memory descriptor for
-///     sparse encoding.
+///     sparse encoding. The index must be non-negative, and when a metadata
+///     data type is queried it must be less than the number of handles
+///     (#dnnl_query_num_handles_s32); the #dnnl_packed encoding defines no
+///     metadata data types, so only index 0 is valid for it.
 /// @param result Output result. The type depends on the query. For example,
 ///     it must be a @c dnnl_dims_t** if querying for a strides.
 /// @returns #dnnl_success on success and a status describing the error

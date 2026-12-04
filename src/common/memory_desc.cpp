@@ -1080,12 +1080,29 @@ status_t dnnl_memory_desc_query(
     return status::success;
 }
 
+namespace {
+// Number of handles (buffers) a sparse memory descriptor consists of. Each
+// encoding defines the number of handles it requires and their meaning, see
+// `sparse_desc_t`.
+int sparse_num_handles(const memory_desc_t *md) {
+    switch (md->format_desc.sparse_desc.encoding) {
+        case sparse_encoding::csr:
+        case sparse_encoding::coo: return md->ndims + 1;
+        case sparse_encoding::packed: return 3;
+#if DNNL_EXPERIMENTAL_GROUPED_MEMORY
+        case sparse_encoding::grouped: return 2;
+#endif
+        default: assert(!"unknown encoding"); return 0;
+    }
+}
+} // namespace
+
 status_t dnnl_memory_desc_query_v2(
         const memory_desc_t *md, query_t what, int index, void *result) {
     if (any_null(md, result)) return invalid_arguments;
     const bool is_sparse = md->format_kind == format_kind::sparse;
     VCHECK_MEMORY(
-            !((!is_sparse && index > 0)
+            !(index < 0 || (!is_sparse && index > 0)
                     || (is_sparse && index > 0 && what != query::data_type)),
             invalid_arguments, VERBOSE_UNSUPPORTED_SPARSE_CFG);
 
@@ -1099,30 +1116,26 @@ status_t dnnl_memory_desc_query_v2(
             *(dim_t *)result = md->format_desc.sparse_desc.nnz;
             break;
         case query::data_type:
-            *(data_type_t *)result = (index == 0)
-                    ? md->data_type
-                    : md->format_desc.sparse_desc.metadata_types
-                              [md->format_desc.sparse_desc.encoding
-                                                      == sparse_encoding_t::
-                                                              dnnl_coo
-                                              ? 0
-                                              : index - 1];
+            if (index == 0) {
+                *(data_type_t *)result = md->data_type;
+            } else {
+                if (!is_sparse) return status::invalid_arguments;
+                const auto &sd = md->format_desc.sparse_desc;
+                // Metadata handles are enumerated starting from 1, so the
+                // valid range follows the number of handles the encoding
+                // defines. All COO index buffers share a single metadata type,
+                // while `packed` defines no metadata types at all.
+                const int meta_idx
+                        = sd.encoding == sparse_encoding::coo ? 0 : index - 1;
+                VCHECK_MEMORY(sd.encoding != sparse_encoding::packed
+                                && index < sparse_num_handles(md)
+                                && meta_idx < sparse_desc_t::max_metadata_types,
+                        invalid_arguments, VERBOSE_UNSUPPORTED_SPARSE_CFG);
+                *(data_type_t *)result = sd.metadata_types[meta_idx];
+            }
             break;
         case query::num_handles_s32:
-            if (is_sparse) {
-                switch (md->format_desc.sparse_desc.encoding) {
-                    case sparse_encoding::csr:
-                    case sparse_encoding::coo:
-                        *(int *)result = md->ndims + 1;
-                        break;
-                    case sparse_encoding::packed: *(int *)result = 3; break;
-#if DNNL_EXPERIMENTAL_GROUPED_MEMORY
-                    case sparse_encoding::grouped: *(int *)result = 2; break;
-#endif
-                    default: assert(!"unknown encoding"); *(int *)result = 0;
-                }
-            } else
-                *(int *)result = 1;
+            *(int *)result = is_sparse ? sparse_num_handles(md) : 1;
             break;
         default: return dnnl_memory_desc_query(md, what, result);
     }
