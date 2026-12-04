@@ -281,6 +281,8 @@ dnnl_status_t init_pd(init_pd_args_t &init_pd_args);
 #ifdef DNNL_DEV_MODE
 // Number of jit:gemm kernel candidates for `prb`, or -1 if unavailable.
 int query_gpu_kernel_count(const prb_t *prb);
+// Returns the selected jit:gemm kernel string, or empty if unavailable.
+std::string query_gpu_kernel_string(const prb_t *prb);
 #endif
 void setup_cmp(compare::compare_t &cmp, const base_prb_t *base_prb,
         data_kind_t kind, const args_t &ref_args);

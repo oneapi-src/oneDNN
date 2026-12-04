@@ -44,6 +44,8 @@ extern "C" dnnl_status_t DNNL_API dnnl_impl_gpu_intel_set_kernel_override(
         dnnl_primitive_attr_t attr, const char *kernel);
 extern "C" dnnl_status_t DNNL_API dnnl_impl_gpu_intel_get_kernel_count(
         const_dnnl_primitive_desc_t pd, int *count);
+extern "C" dnnl_status_t DNNL_API dnnl_impl_gpu_intel_get_kernel_string(
+        const_dnnl_primitive_desc_t pd, const char **kernel);
 #endif
 
 namespace matmul {
@@ -297,6 +299,60 @@ int query_gpu_kernel_count(const prb_t *prb) {
         return -1;
 #endif
     return count;
+}
+
+std::string query_gpu_kernel_string(const prb_t *prb) {
+    std::string kernel;
+#ifdef BENCHDNN_INTEL_GPU_KERNEL_OVERRIDE
+    if (is_gpu()) {
+        init_pd_args_t init_pd_args(
+                nullptr, get_test_engine(), prb, FLAG_FWD, nullptr, nullptr);
+        if (init_pd(init_pd_args) == dnnl_success) {
+            benchdnn_dnnl_wrapper_t<dnnl_primitive_desc_t> pdw;
+            if (fetch_impl(pdw, init_pd_args, prb->impl_filter, nullptr, false)
+                            == OK
+                    && pdw) {
+                const char *kernel_ptr = nullptr;
+                if (dnnl_impl_gpu_intel_get_kernel_string(pdw, &kernel_ptr)
+                                == dnnl_success
+                        && kernel_ptr)
+                    kernel = kernel_ptr;
+            }
+        }
+    }
+#else
+    (void)prb;
+#endif
+    return kernel;
+}
+
+static bool verify_gpu_kernel_round_trip(const prb_t *prb, res_t *res) {
+#ifdef BENCHDNN_INTEL_GPU_KERNEL_OVERRIDE
+    if (!res || !has_bench_mode_bit(mode_bit_t::corr) || !is_gpu()) return true;
+
+    auto kernel = query_gpu_kernel_string(prb);
+    if (kernel.empty() && query_gpu_kernel_count(prb) < 0) return true;
+
+    std::string round_trip_kernel;
+    if (!kernel.empty()) {
+        auto strategy_prb = *prb;
+        strategy_prb.gpu_kernel = kernel;
+        round_trip_kernel = query_gpu_kernel_string(&strategy_prb);
+    }
+    if (!kernel.empty() && kernel == round_trip_kernel) return true;
+
+    BENCHDNN_PRINT(0,
+            "Error: matmul driver: kernel override round trip failed "
+            "(first: %s, second: %s): %s\n",
+            kernel.c_str(), round_trip_kernel.c_str(), prb->str());
+    res->state = FAILED;
+    res->errors = 1;
+    return false;
+#else
+    (void)prb;
+    (void)res;
+    return true;
+#endif
 }
 #endif
 
@@ -1040,6 +1096,9 @@ int init_ref_memory_args(dnn_mem_map_t &ref_mem_map, dnn_mem_map_t &mem_map,
 int createit(std::vector<benchdnn_dnnl_wrapper_t<dnnl_primitive_t>> &v_prim,
         const base_prb_t *base_prb, res_t *res) {
     const prb_t *prb = prb_t::from(base_prb);
+#ifdef DNNL_DEV_MODE
+    if (!verify_gpu_kernel_round_trip(prb, res)) return OK;
+#endif
     v_prim.resize(2); // regular + cpu_ref
     SAFE(init_prim(prb->ctx_init, v_prim[0], init_pd, prb, res), WARN);
     // Use CPU prim as the reference in GPU testing to reduce testing time.
