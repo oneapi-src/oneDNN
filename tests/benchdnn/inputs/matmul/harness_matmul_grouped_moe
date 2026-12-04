@@ -2,7 +2,8 @@
 # grouped_mm:        bf16/f16, mat2 row-major (abc) and col-major (acb)
 # scaled_grouped_mm: variable M mat2 col-major (acb), mat1 row-major (default
 #                    stag), variable K default grouped layouts (mat1
-#                    col-major, mat2 row-major)
+#                    col-major, mat2 row-major), K-major ones (mat1 abc,
+#                    mat2 acb) for fp4
 
 --reset
 
@@ -89,6 +90,36 @@
 --reset
 --dt=f8_e4m3:f8_e4m3:f32
 --attr-scales=src:7:f32:1x128+wei:7:f32:128x1
+--batch=shapes_grouped_moe_k_axis
+
+########################################
+# scaled_grouped_mm variable K wgrad:  #
+# MxFP4, K-major mat1 and mat2         #
+# scale_a: e8m0 block (M, total_K/32)  #
+# scale_b: e8m0 block (total_K/32, N)  #
+########################################
+
+--reset
+--dt=f4_e2m1:f4_e2m1:bf16
+--stag=abc --wtag=acb
+--attr-scales=src:7:e8m0:1x32+wei:7:e8m0:32x1
+--batch=shapes_grouped_moe_k_axis
+
+########################################
+# scaled_grouped_mm variable K wgrad:  #
+# NvFP4, K-major mat1 and mat2         #
+# scale_a: f8_e4m3 block               #
+#          (M, total_K/16)             #
+# scale_b: f8_e4m3 block               #
+#          (total_K/16, N)             #
+# + per-group global f32 scale         #
+########################################
+
+--reset
+--dt=f4_e2m1:f4_e2m1:bf16
+--stag=abc --wtag=acb
+--attr-scales=src:7:f8_e4m3:1x16+wei:7:f8_e4m3:16x1
+--attr-post-ops=mul:f32:1
 --batch=shapes_grouped_moe_k_axis
 
 ########################################
