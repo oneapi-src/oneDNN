@@ -47,6 +47,11 @@ where *sdpa-knobs* are:
             explicitly via the `invert_scale=false` API path, `div` passes
             `sqrt(head_size)` via the `invert_scale=true` API path. All three
             produce the same mathematical result `scores / sqrt(head_size)`.
+ - `--kv-zp={undef [default], bf16}` -- per-token BF16 K and V zero points
+            for forward inference with s8, u8, s4 or u4 K/V.
+ - `--kv-scales={undef [default], bf16}` -- optional per-token K and V
+            dequantization scales, matching the `--kv-zp` data type.
+            Dequantization is `(quantized - zero_point) * scale`.
  - `--match=REGEX` -- skip problems not matching the regular expression in
             `REGEX`. By default no pattern is applied (run everything).
             Note: Windows may interpret only string arguments surrounded by

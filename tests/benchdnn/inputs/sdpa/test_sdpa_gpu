@@ -71,6 +71,15 @@
 --mask=causal_top_left
 --batch=shapes_asymmetric_heads
 
+# Per-token asymmetric KV dequantization with BF16 zero points.
+--reset
+--dt=bf16:s8:s8:bf16,bf16:u8:u8:bf16,bf16:s4:s4:bf16,bf16:u4:u4:bf16
+--kv-zp=bf16
+--kv-scales=undef,bf16
+--ktag=abdc
+1x4x16x128:1x2x128x64:1x2x64x128
+1x4x1x128:1x2x128x64:1x2x64x128
+
 # CI tests
 --batch=test_sdpa_ci
 

@@ -216,8 +216,9 @@ static inline status_t sdpa_attr_check(const memory_desc_t *q_desc,
         }
         if (!zp.has_default_values()) {
             const auto &zp_dt = zp.get_data_type(DNNL_ARG_WEIGHTS);
-            VCHECK_SDPA_ATTR_TYPE(utils::one_of(zp_dt, s4, u4, u8, s8, s32),
-                    kq_attr, "zero_points", "u4, s4, u8, s8, or s32");
+            VCHECK_SDPA_ATTR_TYPE(
+                    utils::one_of(zp_dt, s4, u4, u8, s8, s32, bf16), kq_attr,
+                    "zero_points", "u4, s4, u8, s8, s32, or bf16");
         }
     }
 
@@ -243,8 +244,9 @@ static inline status_t sdpa_attr_check(const memory_desc_t *q_desc,
         }
         if (!zp.has_default_values()) {
             const auto &zp_dt = zp.get_data_type(DNNL_ARG_WEIGHTS);
-            VCHECK_SDPA_ATTR_TYPE(utils::one_of(zp_dt, s4, u4, u8, s8, s32),
-                    vs_attr, "zero_points", "u4, s4, u8, s8, or s32");
+            VCHECK_SDPA_ATTR_TYPE(
+                    utils::one_of(zp_dt, s4, u4, u8, s8, s32, bf16), vs_attr,
+                    "zero_points", "u4, s4, u8, s8, s32, or bf16");
 
             // By default, host scalar zero points are not supported for GPU
             // as the value should be accessed differently in the kernel

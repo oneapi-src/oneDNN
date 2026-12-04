@@ -35,12 +35,15 @@ void check_correctness(const settings_t &s, task_executor_t &task_executor) {
     for_(const auto &i_mdt : s.mdt)
     for_(const auto &i_mask_type : s.mask_type)
     for_(const auto &i_scale_type : s.scale_type)
+    for_(const auto &i_kv_zp : s.kv_zp)
+    for_(const auto &i_kv_scales : s.kv_scales)
     for_(const auto &i_attr : s.attributes)
     for_(const auto &i_ctx_init : s.ctx_init)
     for (const auto &i_ctx_exe : s.ctx_exe) {
         auto prb = std::make_shared<prb_t>(s.prb_vdims, i_dir, i_dt, i_qtag,
                 i_ktag, i_vtag, i_dtag, i_mdt, i_mask_type, i_scale_type,
-                i_attr, i_ctx_init, i_ctx_exe, s.impl_filter);
+                i_kv_zp, i_kv_scales, i_attr, i_ctx_init, i_ctx_exe,
+                s.impl_filter);
         if (s.pattern && !match_regex(prb->str(), s.pattern)) return;
 
         task_executor.submit(prb, s.perf_template, createit, checkit, doit);
@@ -102,6 +105,8 @@ int bench(int argc, char **argv) {
                 || parse_tag(s.vtag, def.vtag, argv[0], "vtag")
                 || parse_tag(s.dtag, def.dtag, argv[0], "dtag")
                 || parse_dt(s.mdt, def.mdt, argv[0], "mdt")
+                || parse_dt(s.kv_zp, def.kv_zp, argv[0], "kv-zp")
+                || parse_dt(s.kv_scales, def.kv_scales, argv[0], "kv-scales")
                 || parse_vector_option(s.mask_type, def.mask_type,
                         str2mask_type, argv[0], "mask", help_mask)
                 || parse_vector_option(s.scale_type, def.scale_type,

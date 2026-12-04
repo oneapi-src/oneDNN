@@ -46,6 +46,9 @@ struct ref_fwd_t : public primitive_t {
                     VERBOSE_UNSUPPORTED_ATTR);
 
             VDISPATCH_SDPA(!with_query_scales(), VERBOSE_UNSUPPORTED_ATTR);
+            VDISPATCH_SDPA(!(with_key_zp() && key_zp_dt() == bf16)
+                            && !(with_value_zp() && value_zp_dt() == bf16),
+                    VERBOSE_UNSUPPORTED_ATTR);
             VDISPATCH_SDPA(
                     !with_probs_quant_scales() && !with_probs_dequant_scales(),
                     VERBOSE_UNSUPPORTED_ATTR);

@@ -156,6 +156,9 @@ std::string prb_t::set_repro_line() {
     if (canonical || mdt != def.mdt[0]) s << "--mdt=" << mdt << " ";
     if (canonical || scale_type != def.scale_type[0])
         s << "--scale=" << scale_type2str(scale_type) << " ";
+    if (canonical || kv_zp != def.kv_zp[0]) s << "--kv-zp=" << kv_zp << " ";
+    if (canonical || kv_scales != def.kv_scales[0])
+        s << "--kv-scales=" << kv_scales << " ";
 
     s << attr;
     if (canonical || ctx_init != def.ctx_init[0])

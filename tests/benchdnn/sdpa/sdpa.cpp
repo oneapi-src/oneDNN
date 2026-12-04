@@ -26,6 +26,7 @@
 // Internal alg_kind used by the GPU SDPA kernel. Must be removed once
 // softmax_accurate_inf_as_zero is promoted to a public value.
 #include "src/common/c_types_map.hpp"
+#include "src/common/primitive_attr.hpp"
 
 #include "utils/dnnl_query.hpp"
 #include "utils/fill.hpp"
@@ -109,6 +110,30 @@ dnnl_status_t init_pd(init_pd_args_t &init_pd_args) {
     DNN_SAFE_STATUS(
             create_dnnl_attr(dnnl_attr, prb->attr, attr_args, prb->ndims));
 
+    benchdnn_dnnl_wrapper_t<dnnl_primitive_attr_t> kq_attr, vs_attr;
+    if (prb->kv_zp != dnnl_data_type_undef && !force_f32_dt) {
+        dnnl_primitive_attr_t attr = nullptr;
+        DNN_SAFE_STATUS(dnnl_primitive_attr_create(&attr));
+        kq_attr.reset(attr);
+        DNN_SAFE_STATUS(dnnl_primitive_attr_create(&attr));
+        vs_attr.reset(attr);
+        auto *kq = static_cast<dnnl_primitive_attr_t>(kq_attr);
+        auto *vs = static_cast<dnnl_primitive_attr_t>(vs_attr);
+        constexpr int k_mask = 11;
+        constexpr int v_mask = 7;
+        // The public setter rejects floating-point early-offset zero points.
+        DNN_SAFE_STATUS(kq->zero_points_.set(
+                DNNL_ARG_WEIGHTS, k_mask, prb->kv_zp, 0, {}));
+        DNN_SAFE_STATUS(vs->zero_points_.set(
+                DNNL_ARG_WEIGHTS, v_mask, prb->kv_zp, 0, {}));
+        if (prb->kv_scales != dnnl_data_type_undef) {
+            DNN_SAFE_STATUS(dnnl_primitive_attr_set_scales(kq_attr,
+                    DNNL_ARG_WEIGHTS, k_mask, 0, nullptr, prb->kv_scales));
+            DNN_SAFE_STATUS(dnnl_primitive_attr_set_scales(vs_attr,
+                    DNNL_ARG_WEIGHTS, v_mask, 0, nullptr, prb->kv_scales));
+        }
+    }
+
     const auto mask_ptr
             = prb->with_mask() ? (const_dnnl_memory_desc_t)mask_d : nullptr;
 
@@ -119,8 +144,7 @@ dnnl_status_t init_pd(init_pd_args_t &init_pd_args) {
         TIME_C_PD(DNN_SAFE_STATUS(sdpa_primitive_desc_create(&init_pd_args.pd,
                 init_pd_args.engine, q_d, k_d, v_d, dst_d, mask_ptr, scale_d,
                 invert, kv_hn, attn_mask_type_val, softmax_alg, prop, dnnl_attr,
-                /* kq_attr = */ nullptr,
-                /* vs_attr = */ nullptr)));
+                kq_attr, vs_attr)));
     } else {
         benchdnn_dnnl_wrapper_t<dnnl_memory_desc_t> diff_q_d;
         DNN_SAFE_STATUS(create_md(
@@ -250,6 +274,21 @@ void prb_t::skip_unimplemented(res_t *res) const {
 
 void prb_t::skip_invalid(res_t *res) const {
     const prb_t *prb = this; // Kept to avoid mass update
+    const bool kv_config_ok = (kv_zp == dnnl_data_type_undef
+                                      && kv_scales == dnnl_data_type_undef)
+            || (kv_zp == dnnl_bf16
+                    && (kv_scales == dnnl_data_type_undef || kv_scales == kv_zp)
+                    && dir == FWD_I && q_dt() == kv_zp && dst_dt() == kv_zp
+                    && k_dt() == v_dt()
+                    && (k_dt() == dnnl_s8 || k_dt() == dnnl_u8
+                            || k_dt() == dnnl_s4 || k_dt() == dnnl_u4)
+                    && ndims == 4 && k_dims()[0] == v_dims()[0]
+                    && k_dims()[1] == v_dims()[1]);
+    if (!kv_config_ok) {
+        res->state = SKIPPED;
+        res->reason = reason_t::invalid;
+        return;
+    }
     // SDPA API requires 4D tensors (batch x heads x seq x head_dim).
     // Guard must be here (not skip_unimplemented) because init_pd accesses
     // ndims-3 which would be OOB for 2D/3D inputs.
@@ -423,6 +462,26 @@ int init_ref_memory_args(dnn_mem_map_t &ref_mem_map, dnn_mem_map_t &mem_map,
                         /* prefill = */ false));
         auto &ref_mem = ref_mem_map[exec_arg];
 
+        if (prb->kv_zp != dnnl_data_type_undef
+                && (exec_arg == (DNNL_ARG_ATTR_ZERO_POINTS | DNNL_ARG_KEYS)
+                        || exec_arg
+                                == (DNNL_ARG_ATTR_ZERO_POINTS | DNNL_ARG_VALUES)
+                        || exec_arg == (DNNL_ARG_ATTR_SCALES | DNNL_ARG_KEYS)
+                        || exec_arg
+                                == (DNNL_ARG_ATTR_SCALES | DNNL_ARG_VALUES))) {
+            const bool is_scale = (exec_arg & DNNL_ARG_ATTR_SCALES) != 0;
+            const bool is_value
+                    = (exec_arg & DNNL_ARG_VALUES) == DNNL_ARG_VALUES;
+            for (int64_t i = 0; i < ref_mem.nelems(); ++i) {
+                const int64_t n = i + (is_value ? 2 : 0);
+                const float val
+                        = is_scale ? 0.125f * (1 + n % 3) : 0.5f * (1 + n % 5);
+                ref_mem.set_f32_elem(i, val);
+            }
+            SAFE(mem.reorder(ref_mem, res), WARN);
+            continue;
+        }
+
         switch (exec_arg) {
             case DNNL_ARG_QUERIES:
                 SAFE(fill_data(exec_arg, SRC, prb, cfg, mem, ref_mem, res),
@@ -454,6 +513,43 @@ int init_ref_memory_args(dnn_mem_map_t &ref_mem_map, dnn_mem_map_t &mem_map,
 
         // Don't keep reference memory if it is not used further.
         if (!has_bench_mode_bit(mode_bit_t::corr)) ref_mem_map.clear();
+    }
+
+    if (prb->kv_zp != dnnl_data_type_undef
+            && has_bench_mode_bit(mode_bit_t::corr)) {
+        auto &key = ref_mem_map.at(DNNL_ARG_KEYS);
+        auto &value = ref_mem_map.at(DNNL_ARG_VALUES);
+        const auto &kzp
+                = ref_mem_map.at(DNNL_ARG_ATTR_ZERO_POINTS | DNNL_ARG_KEYS);
+        const auto &vzp
+                = ref_mem_map.at(DNNL_ARG_ATTR_ZERO_POINTS | DNNL_ARG_VALUES);
+        const bool with_scales = prb->kv_scales != dnnl_data_type_undef;
+        const int64_t heads = prb->k_dims()[0] * prb->k_dims()[1];
+        for (int64_t h = 0; h < heads; ++h) {
+            for (int64_t t = 0; t < prb->n_keys; ++t) {
+                const int64_t i = h * prb->n_keys + t;
+                const float ks = with_scales
+                        ? ref_mem_map.at(DNNL_ARG_ATTR_SCALES | DNNL_ARG_KEYS)
+                                  .get_f32_elem(i)
+                        : 1.f;
+                const float vs = with_scales
+                        ? ref_mem_map.at(DNNL_ARG_ATTR_SCALES | DNNL_ARG_VALUES)
+                                  .get_f32_elem(i)
+                        : 1.f;
+                for (int64_t d = 0; d < prb->head_size; ++d) {
+                    const int64_t off
+                            = (h * prb->head_size + d) * prb->n_keys + t;
+                    key.set_f32_elem(off,
+                            (key.get_f32_elem(off) - kzp.get_f32_elem(i)) * ks);
+                }
+                for (int64_t d = 0; d < prb->n_values; ++d) {
+                    const int64_t off = i * prb->n_values + d;
+                    value.set_f32_elem(off,
+                            (value.get_f32_elem(off) - vzp.get_f32_elem(i))
+                                    * vs);
+                }
+            }
+        }
     }
 
     return OK;
@@ -535,6 +631,20 @@ int doit(const std::vector<benchdnn_dnnl_wrapper_t<dnnl_primitive_t>> &v_prim,
     {
         auto scale_md = dnn_mem_t::init_host_scalar_md(dnnl_f32);
         mem_map.emplace(DNNL_ARG_SCALE, dnn_mem_t(scale_md));
+    }
+    if (prb->kv_zp != dnnl_data_type_undef) {
+        dnnl_dims_t dims = {prb->k_dims()[0] * prb->k_dims()[1] * prb->n_keys};
+        const bool prefill
+                = has_bench_mode_modifier(mode_modifier_t::no_ref_memory);
+        for (int arg : {DNNL_ARG_KEYS, DNNL_ARG_VALUES}) {
+            mem_map.emplace(DNNL_ARG_ATTR_ZERO_POINTS | arg,
+                    dnn_mem_t(1, dims, prb->kv_zp, tag::x, get_test_engine(),
+                            prefill));
+            if (prb->kv_scales != dnnl_data_type_undef)
+                mem_map.emplace(DNNL_ARG_ATTR_SCALES | arg,
+                        dnn_mem_t(1, dims, prb->kv_scales, tag::x,
+                                get_test_engine(), prefill));
+        }
     }
 
     TIME_FILL(SAFE(
