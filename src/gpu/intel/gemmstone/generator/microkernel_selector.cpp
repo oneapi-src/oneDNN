@@ -656,14 +656,23 @@ static inline bool getStrategyByHeuristics(HW hw, GEMMStrategy &strategy, bool l
         s.B.padded = true;
         s.B_copies = 2;
     } else if (!block2DB) {
-        s.B.accessType = AccessType::Block;
+        // Gather unaligned 16-bit B; byte gathers are slow
+        bool scatteredB = systolic && (hw >= HW::XeHPG) && (problem.Tb_ext.paddedSize() == 2)
+                && (problem.B.alignment < 4);
+        s.B.accessType = scatteredB ? AccessType::Scattered : AccessType::Block;
         if (systolic) {
             s.doubleMasking = true;
-            s.kb_load = (problem.B.layout == MatrixLayout::N) ? 32 : 16;
-            // Load k-contiguous B columns that are not dword aligned in 32-byte pieces
-            // to keep their register footprint down.
-            if (problem.B.layout == MatrixLayout::N && problem.B.alignment < 4)
-                s.kb_load = std::min(s.kb_load, 32 / problem.Tb_ext);
+            if (problem.B.layout == MatrixLayout::N) {
+                s.kb_load = 32;
+                // Load k-contiguous B columns that are not dword aligned in 32-byte pieces
+                // to keep their register footprint down.
+                if (problem.B.alignment < 4)
+                    s.kb_load = std::min(s.kb_load, 32 / problem.Tb_ext);
+            } else {
+                s.kb_load = 16;
+                // Double masking makes gathers of short, partial n tiles slow
+                if (scatteredB) s.doubleMasking = false;
+            }
         }
         s.slmB = (hw >= HW::XeHP) && !directB;
     } else if (problem.B.layout == MatrixLayout::T)
