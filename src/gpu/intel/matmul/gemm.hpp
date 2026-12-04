@@ -17,13 +17,17 @@
 #ifndef GPU_INTEL_MATMUL_GEMM_HPP
 #define GPU_INTEL_MATMUL_GEMM_HPP
 
+#include <functional>
+
 #include "common/c_types_map.hpp"
 #include "common/matmul_pd.hpp"
 #include "common/memory_desc.hpp"
 #include "common/primitive.hpp"
 #include "common/primitive_attr_quant.hpp"
 #include "common/primitive_desc_iterator.hpp"
+#include "common/verbose.hpp"
 #include "gpu/intel/gemm/utils.hpp"
+#include "gpu/intel/logging.hpp"
 #include "gpu/intel/matmul/config.hpp"
 #include "gpu/intel/primitive.hpp"
 #include "gpu/intel/utils.hpp"
@@ -33,6 +37,239 @@ namespace impl {
 namespace gpu {
 namespace intel {
 namespace matmul {
+
+// The tensors and attributes seen by the gemm. normalize() reduces their
+// number of dims by folding batch dims into each other and into M, where the
+// gemm doesn't need them. e.g. 1x8x5x1x64:1x8x1x64xN -> 8x5x64:8x64xN
+struct gemm_mds_t {
+    gemm_mds_t(const matmul::pd_t &pd, const primitive_attr_t &attr)
+        : a(*pd.src_md())
+        , b(*pd.weights_md())
+        , c(*pd.dst_md())
+        , with_bia(pd.weights_md(1)->ndims > 0)
+        , scales(attr.scales_)
+        , zp(attr.zero_points_)
+        , pr(attr.precomputed_reductions_)
+        , post_ops(attr.post_ops_)
+        , dropout(attr.dropout_) {
+        if (with_bia) bia = *pd.weights_md(1);
+    }
+
+    // Merges as many dims as possible. Returns true if any dim was merged.
+    bool normalize() {
+        const int ndims = a.ndims;
+
+        // Merge batch dims together, one at a time. e.g.
+        // 8x8x8x8x1xK:1x1x8x1xKxN -> 64x8x8x1xK:1x8x1xKxN
+        int num_merged = 0;
+        for (int i = 1; i < ndims - 2; i++) {
+            const int q = i - num_merged;
+            auto can_merge = [&](const memory_desc_t &md, int) {
+                return mergeable(md.dims, c.dims, q - 1, q);
+            };
+            if (merge(q - 1, q, can_merge)) num_merged++;
+        }
+
+        // Fold the last batch dim into the M dimension. Merging into M is
+        // exactly the batch merge for A and C. B has no M dim, since the gemm
+        // broadcasts B to every row of A, so it only needs to keep its number
+        // of elements, i.e. the dim being dropped must be broadcast.
+        // e.g. 64x8x8x1xK:1x8x1xKxN -> 64x8x8xK:1x8xKxN
+        if (ndims > 2) {
+            const int p = a.ndims - 3, q = p + 1;
+            auto can_merge = [&](const memory_desc_t &md, int arg) {
+                return arg == DNNL_ARG_WEIGHTS
+                        ? md.dims[p] == 1
+                        : mergeable(md.dims, c.dims, p, q);
+            };
+            merge(p, q, can_merge);
+        }
+        return a.ndims != ndims;
+    }
+
+    // Replaces the attributes and mds of the gemm with the normalized ones.
+    void apply(primitive_attr_t &attr, memory_desc_t &a_md,
+            memory_desc_t &b_md, memory_desc_t &c_md,
+            memory_desc_t &bias_md) const {
+        attr.scales_ = scales;
+        attr.zero_points_ = zp;
+        attr.precomputed_reductions_ = pr;
+        attr.post_ops_ = post_ops;
+        attr.dropout_ = dropout;
+        a_md = a;
+        b_md = b;
+        c_md = c;
+        if (with_bia) bias_md = bia;
+        gpu_debug() << "matmul reshape: "
+                    << rt_mds2str(primitive_kind::matmul, &a_md, &b_md,
+                               &bias_md, &c_md)
+                    << ", " << attr2str(&attr) << ", "
+                    << rt_dims2fmt_str(
+                               primitive_kind::matmul, &a_md, &b_md, &c_md)
+                    << "\n";
+    }
+
+    memory_desc_t a, b, c, bia;
+    bool with_bia;
+    scales_t scales;
+    zero_points_t zp;
+    precomputed_reductions_t pr;
+    post_ops_t post_ops;
+    dropout_t dropout;
+
+private:
+    // Decides for each md, right before it is merged, if it allows the merge.
+    // arg is the gemm argument of the md, or 0 if it is not an operand.
+    using can_merge_t = std::function<bool(const memory_desc_t &, int arg)>;
+
+    // Calls f(md, arg) for every md that has the dims of an operand, until f
+    // returns false. arg is the operand it belongs to, or 0 if none.
+    template <typename F>
+    bool for_each_md(F f) {
+        if (!f(a, DNNL_ARG_SRC) || !f(b, DNNL_ARG_WEIGHTS)
+                || !f(c, DNNL_ARG_DST))
+            return false;
+        if (with_bia && !f(bia, 0)) return false;
+        // The dropout output mask has the shape of C.
+        if (dropout.has_output_mask() && !f(dropout.dropout_desc_, 0))
+            return false;
+        for (int i = 0; i < post_ops.len(); i++) {
+            auto &po = post_ops.entry_[i];
+            if (!po.is_binary()) continue;
+            if (!f(po.binary.src1_desc, 0)) return false;
+            if (po.is_binary_with_ternary_op() && !f(po.binary.src2_desc, 0))
+                return false;
+        }
+        return true;
+    }
+
+    // Folds dim q into dim p and erases dim q, shifting later dims down.
+    static void merge_dims(dim_t *d, int ndims, int p, int q) {
+        d[p] *= d[q];
+        for (int k = q; k < ndims - 1; k++)
+            d[k] = d[k + 1];
+    }
+
+    // Dims d can merge dims p and q if both are broadcast (size 1), or p is
+    // full and q is full or grouped. tdims are the dims of the tensor d
+    // applies to. Only q can be grouped (1 < d < tdims), since a merged dim
+    // has a single group size that applies to q.
+    static bool mergeable(
+            const dim_t *d, const dim_t *tdims, int p, int q) {
+        return (d[p] == 1 && d[q] == 1)
+                || (d[p] == tdims[p] && (d[q] > 1 || d[q] == tdims[q]));
+    }
+
+    static int dims_to_mask(const dim_t *d, int ndims) {
+        int mask = 0;
+        for (int i = 0; i < ndims; i++)
+            mask |= (d[i] > 1) << i;
+        return mask;
+    }
+
+    static bool is_reshaped_quant(const quant_entry_t &entry) {
+        return !entry.has_default_values() && !entry.is_host_scalar();
+    }
+
+    // Reshapes md in place. memory_desc_reshape can fail. If so, fail
+    // gracefully so we can use batched gemm instead of skipping entirely.
+    static bool merge_md(memory_desc_t &md, int p, int q) {
+        dims_t dims;
+        utils::array_copy(dims, md.dims, md.ndims);
+        merge_dims(dims, md.ndims, p, q);
+        memory_desc_t merged;
+        if (memory_desc_reshape(merged, md, md.ndims - 1, dims)
+                != status::success)
+            return false;
+        md = merged;
+        return true;
+    }
+
+    // Quantization has a few wrinkles...
+    // Example: --attr-scales=src:per_ocic:f16:1x128 4x1x4096:1x4096x16
+    // The src scales tensor has dimensions 1x32
+    // We have two options since we can't change the scales tensor dimensions:
+    // (1) Change mask from 6 -> 3 (both remaining dims masked) and change grouping
+    //     -> src:per_ocic:4x128
+    // (2) Change mask from 6 -> 2 (just K dim masked) and don't change grouping
+    //     -> src:per_dim_1:1x128
+    // Currently gemmstone only supports (1) so that's what we'll do here.
+    // TODO: (2) has more optimization potential and is more reusable - implement
+    // this option in gemmstone.
+
+    // To implement path (1) above: masks are renegerated from merged
+    // quantization dims, keeping the last two dims masked/unmasked together
+    static bool merge_quant(quant_entries_t &entries, int arg,
+            const memory_desc_t &md, const memory_desc_t &merged_md, int p,
+            int q) {
+        const quant_entry_t &entry = entries.get(arg);
+        if (!is_reshaped_quant(entry)) return true;
+        memory_desc_t qmd;
+        CHECK_BOOL(entry.get_md(qmd, md));
+        dims_t qdims;
+        utils::array_copy(qdims, qmd.dims, md.ndims);
+        if (!mergeable(qdims, md.dims, p, q)) return false;
+        merge_dims(qdims, md.ndims, p, q);
+        const int nd = merged_md.ndims;
+        int mask = dims_to_mask(qdims, nd);
+        dims_t dims {};
+        int qndims = 0;
+        const dim_t *tdims = merged_md.dims;
+        auto is_grouped
+                = [&](int i) { return qdims[i] > 1 && qdims[i] < tdims[i]; };
+        // dynamic dst scales require grouping, cannot optimize it away
+        const bool grouped = is_grouped(nd - 2) || is_grouped(nd - 1)
+                || (arg == DNNL_ARG_DST && entry.is_dynamic());
+        if (grouped) {
+            mask |= 3 << (nd - 2);
+            qndims = 2;
+            dims[0] = tdims[nd - 2] / qdims[nd - 2];
+            dims[1] = tdims[nd - 1] / qdims[nd - 1];
+        }
+        quant_entry_t reshaped_entry;
+        CHECK_BOOL(reshaped_entry.set(mask, entry.get_data_type(), qndims,
+                dims, false, entry.get_quantization_mode()));
+        CHECK_BOOL(entries.set(arg, reshaped_entry));
+        return true;
+    }
+
+    // Merges dim q into dim p of every tensor, or leaves everything unchanged
+    // and returns false. Everything is updated on a copy, which replaces this
+    // once no check can fail anymore.
+    bool merge(int p, int q, const can_merge_t &can_merge) {
+        const int ndims = a.ndims;
+        gemm_mds_t next = *this;
+
+        // Reshapes an md and, for operands, its quantization entries.
+        auto merge_one = [&](memory_desc_t &md, int arg) {
+            const memory_desc_t before = md;
+            if (!can_merge(before, arg) || !merge_md(md, p, q)) return false;
+            if (arg == 0) return true;
+            return merge_quant(next.scales, arg, before, md, p, q)
+                    && merge_quant(next.zp, arg, before, md, p, q)
+                    && (arg == DNNL_ARG_DST
+                            || merge_quant(next.pr, arg, before, md, p, q));
+        };
+        if (!next.for_each_md(merge_one)) return false;
+
+        // Prelu has a mask, but no md. Its dims are derived from C.
+        for (int i = 0; i < next.post_ops.len(); i++) {
+            auto &po = next.post_ops.entry_[i];
+            if (!po.is_prelu()) continue;
+            dims_t pdims;
+            for (int d = 0; d < ndims; d++)
+                pdims[d] = po.prelu.mask >> d & 1 ? c.dims[d] : 1;
+            if (!mergeable(pdims, c.dims, p, q)) return false;
+            merge_dims(pdims, ndims, p, q);
+            po.prelu.mask = dims_to_mask(pdims, ndims - 1);
+        }
+
+        *this = next;
+        gpu_debug() << "matmul reshape: merged dim " << q << " into " << p
+                    << "\n";
+        return true;
+    }
+};
 
 struct gemm_t : public primitive_t {
     using primitive_t::primitive_t;
@@ -57,307 +294,22 @@ struct gemm_t : public primitive_t {
             if (attr()->gpu_attr_)
                 gemm_attr.gpu_attr_ = attr()->gpu_attr_->clone();
 
-            auto a_md = src_md(), b_md = weights_md(), c_md = dst_md(),
-                 bias_md = weights_md(1);
+            // The pd's own mds keep their original dims, which
+            // set_default_params() relies on. Work on copies.
+            memory_desc_t a_md = *src_md(), b_md = *weights_md(),
+                          c_md = *dst_md(), bias_md = *weights_md(1);
             const auto acc_dt = desc()->accum_data_type;
-            memory_desc_t a_md_reshaped, b_md_reshaped, c_md_reshaped,
-                    bia_md_reshaped;
-            bool with_bia = bias_md->ndims > 0;
-            auto orig_dims = a_md->ndims;
 
             // Check for grouped encoding early before reshape attempts
             VDISPATCH_MATMUL(
                     is_dense_format_kind(), VERBOSE_UNSUPPORTED_SPARSE_CFG);
 
-            auto maybe_reshape = [&]() -> status_t {
-                // reduce output is not handled by the reshape logic.
-                if (with_reduce()) return status::success;
-
-                // Cannot reshape runtime dims
-                for (int i = 0; i < b_md->ndims; i++)
-                    if (b_md->dims[i] == runtime_value_for<dim_t>())
-                        return status::success;
-
-                bool reshape_2d = (b_md->ndims > 2);
-                for (int i = 0; reshape_2d && i < b_md->ndims - 2; i++) {
-                    reshape_2d &= (b_md->dims[i] == 1);
-                }
-                // for batch dim can map broadcast to 2d: eg. 4x1x4096:1x4096x16 -> 4x4096:4096x16
-                bool reshape_3d = (a_md->ndims > 3);
-                bool allow_reshape
-                        = gpu_utils::dev_getenv("GEMM_ALLOW_RESHAPE", true);
-
-                // Early exit if not reshaping
-                if (!allow_reshape || !(reshape_2d || reshape_3d))
-                    return status::success;
-
-                int ndims = a_md->ndims;
-                int reshape_size = reshape_2d ? 2 : 3;
-                int diff_dims = orig_dims - reshape_size;
-
-                // Converts input dims_t to output dims_t after reshaping
-                auto squash_dims = [](dims_t &out_dims, const dims_t &in_dims,
-                                           int in_ndims, int out_ndims) {
-                    int diff_ndims = in_ndims - out_ndims;
-                    gpu_assert(diff_ndims > 0) << "Unexpected squashing dims";
-                    gpu_assert(&out_dims != &in_dims)
-                            << "Cannot squash in-place";
-                    // Shift dims over
-                    for (int i = 0; i < out_ndims; i++) {
-                        out_dims[i] = in_dims[i + diff_ndims];
-                    }
-                    // Squash dims into 1st dim
-                    for (int i = 0; i < diff_ndims; i++) {
-                        out_dims[0] *= in_dims[i];
-                    }
-                };
-
-                // Convert raw tensors to reshaped tensors
-                dims_t a_dims, b_dims, c_dims, bia_dims;
-                squash_dims(a_dims, a_md->dims, ndims, reshape_size);
-                squash_dims(b_dims, b_md->dims, ndims, reshape_size);
-                squash_dims(c_dims, c_md->dims, ndims, reshape_size);
-                squash_dims(bia_dims, bias_md->dims, ndims, reshape_size);
-
-                // Cannot reshape if bias is broadcast across a subset of squashed dimensions
-                bool bcast_ok = IMPLICATION(
-                        with_bia, utils::one_of(bia_dims[0], 1, c_dims[0]));
-
-                // 3D reshaping is only possible if A and B batch sizes allow.
-                // This means no reshaping with partial broadcasting
-                // or when both tensors are broadcast in different dimensions.
-                bool a_broadcast = false;
-                bool b_broadcast = false;
-                for (int i = 0; i < ndims - 2; i++) {
-                    if (a_md->dims[i] == 1 && b_md->dims[i] > 1)
-                        a_broadcast = true;
-                    if (b_md->dims[i] == 1 && a_md->dims[i] > 1)
-                        b_broadcast = true;
-                }
-                bcast_ok = bcast_ok && !(a_broadcast && b_broadcast);
-                bcast_ok = bcast_ok
-                        && IMPLICATION(reshape_size == 3,
-                                a_dims[0] == b_dims[0]
-                                        || utils::one_of(
-                                                1, a_dims[0], b_dims[0]));
-
-                // memory_desc_reshape can fail. If so, fail gracefully so
-                // we can use batched gemm instead of skipping entirely.
-                auto safe_reshape
-                        = [](memory_desc_t &out_md, const memory_desc_t &in_md,
-                                  int ndims, const dims_t dims) -> bool {
-                    CHECK_BOOL(memory_desc_reshape(out_md, in_md, ndims, dims));
-                    return true;
-                };
-                bcast_ok = bcast_ok
-                        && safe_reshape(
-                                a_md_reshaped, *a_md, reshape_size, a_dims);
-                bcast_ok = bcast_ok
-                        && safe_reshape(
-                                b_md_reshaped, *b_md, reshape_size, b_dims);
-                bcast_ok = bcast_ok
-                        && safe_reshape(
-                                c_md_reshaped, *c_md, reshape_size, c_dims);
-                if (with_bia) {
-                    bcast_ok = bcast_ok
-                            && safe_reshape(bia_md_reshaped, *bias_md,
-                                    reshape_size, bia_dims);
-                }
-                auto reshaped_post_ops = gemm_attr.post_ops_;
-                for (int i = 0; i < attr()->post_ops_.len(); i++) {
-                    auto &po = reshaped_post_ops.entry_[i];
-                    if (po.is_binary()) {
-                        const auto &po_desc = po.binary.src1_desc;
-                        auto a_dim = po_desc.dims[po_desc.ndims - reshape_size];
-                        for (int i = po_desc.ndims; i > reshape_size; i--) {
-                            a_dim *= po_desc.dims[po_desc.ndims - i];
-                        }
-                        //post ops cannot be applied if applied on only on a subset of batch dims
-                        if (a_dim != c_dims[0] && a_dim > 1) {
-                            return status::success;
-                        }
-                        auto has_dims = po_desc.ndims > 0;
-                        dims_t po_dims;
-                        if (reshape_2d) {
-                            po_dims[0] = a_dim;
-                            po_dims[1] = has_dims
-                                    ? po_desc.dims[po_desc.ndims - 1]
-                                    : 1;
-                        } else {
-                            po_dims[0] = a_dim;
-                            po_dims[1] = has_dims
-                                    ? po_desc.dims[po_desc.ndims - 2]
-                                    : 1;
-                            po_dims[2] = has_dims
-                                    ? po_desc.dims[po_desc.ndims - 1]
-                                    : 1;
-                        }
-                        memory_desc_t tmp_po_desc;
-                        bcast_ok = bcast_ok
-                                && safe_reshape(tmp_po_desc, po_desc,
-                                        reshape_size, po_dims);
-                        reshaped_post_ops.entry_[i].binary.src1_desc
-                                = tmp_po_desc;
-                    } else if (po.is_prelu()) {
-                        auto mask = po.prelu.mask;
-                        int new_mask = 0;
-                        int batch_idx = reshape_size - 1;
-                        dim_t batch_dim = 1;
-                        dim_t mask_dim = 1;
-                        //get mask for batch dim
-                        for (int i = 0; i < c_md->ndims - batch_idx; i++) {
-                            if (mask >> i & 1) {
-                                //post ops cannot be applied if applied on only on a subset of batch dims
-                                if (new_mask != 0) return status::success;
-                                new_mask |= c_md->dims[i] == 1 ? 0 : 1;
-                                mask_dim *= c_md->dims[i];
-                            }
-                            batch_dim *= c_md->dims[i];
-                        }
-                        //post ops cannot be applied if applied on only on a subset of batch dims
-                        if (batch_dim != mask_dim) return status::success;
-                        //get non-batch part of mask
-                        auto shift = c_md->ndims - batch_idx;
-                        auto non_batch_mask = mask >> shift;
-                        //due to prelu being in axb format, if a reshape is done it
-                        //implies layout is different e.g 1x30x20 -> 30 is innermost dimension
-                        //but 30x20 -> 20 is innermost. Hence reshape does  not work if mask
-                        //is applied across more than one dimension.
-                        if (non_batch_mask > 2
-                                || (non_batch_mask > 0 && new_mask > 0))
-                            return status::success;
-                        new_mask |= non_batch_mask << 1;
-                        reshaped_post_ops.entry_[i].prelu.mask = new_mask;
-                    }
-                }
-
-                // Quantization has a few wrinkles...
-                // Example: --attr-scales=src:per_ocic:f16:1x128 4x1x4096:1x4096x16
-                // The src scales tensor has dimensions 1x32
-                // We have two options since we can't change the scales tensor dimensions:
-                // (1) Change mask from 6 -> 3 (both remaining dims masked) and change grouping
-                //     -> src:per_ocic:4x128
-                // (2) Change mask from 6 -> 2 (just K dim masked) and don't change grouping
-                //     -> src:per_dim_1:1x128
-                // Currently gemmstone only supports (1) so that's what we'll do here.
-                // TODO: (2) has more optimization potential and is more reusable - implement
-                // this option in gemmstone.
-
-                // Same as squash_dims, but early-outs available if quantization not present
-                auto squash_quant
-                        = [&](dims_t &out_dims, const quant_entry_t &quant,
-                                  const memory_desc_t &qmd) {
-                    if (quant.has_default_values()) return;
-                    squash_dims(out_dims, qmd.dims, ndims, reshape_size);
-                    return;
-                };
-
-                // Dims [0, diff_dims] are merged into dim 0, so their non-unit
-                // dims must be either all quantized or all broadcast.
-                auto squash_mask
-                        = [&](int &new_mask, const quant_entry_t &entry,
-                                  const dims_t &dims) -> status_t {
-                    int mask = entry.get_mask();
-                    bool masked = false, bcast = false;
-                    for (int i = 0; i <= diff_dims; i++) {
-                        if (dims[i] == 1) continue;
-                        bool is_masked = mask & (1 << i);
-                        masked |= is_masked;
-                        bcast |= !is_masked;
-                    }
-                    if (masked && bcast) return status::unimplemented;
-                    new_mask = (mask >> diff_dims) & ~1;
-                    // Grouped dims stay masked, see (1) above.
-                    bool grouped_dim0
-                            = reshape_2d && !entry.has_default_groups();
-                    if (masked || grouped_dim0) new_mask |= 1;
-                    return status::success;
-                };
-
-                auto reshape_quant = [&](quant_entry_t &out_entry,
-                                             const quant_entry_t &in_entry,
-                                             const dims_t &in_dims,
-                                             const memory_desc_t &reshaped_md,
-                                             const dims_t &qdims) -> status_t {
-                    int new_mask = 0;
-                    CHECK(squash_mask(new_mask, in_entry, in_dims));
-                    data_type_t dt = in_entry.get_data_type();
-                    dims_t dims {};
-                    int ndims = 0;
-                    if (!in_entry.has_default_groups()) {
-                        ndims = 2;
-                        // Recalculate group sizes to obey (1) above
-                        dims[0] = reshaped_md.dims[reshaped_md.ndims - 2]
-                                / qdims[reshaped_md.ndims - 2];
-                        dims[1] = reshaped_md.dims[reshaped_md.ndims - 1]
-                                / qdims[reshaped_md.ndims - 1];
-                    }
-                    return out_entry.set(new_mask, dt, ndims, dims, false,
-                            in_entry.get_quantization_mode());
-                };
-
-                auto adjust_quant =
-                        [&](quant_entries_t &entries, int arg,
-                                const memory_desc_t &md,
-                                const memory_desc_t &reshaped_md) -> status_t {
-                    const quant_entry_t &entry = entries.get(arg);
-                    if (entry.has_default_values() || entry.is_host_scalar())
-                        return status::success;
-                    memory_desc_t qmd;
-                    CHECK(entry.get_md(qmd, md));
-                    dims_t qdims;
-                    squash_quant(qdims, entry, qmd);
-                    quant_entry_t reshaped_entry;
-                    CHECK(reshape_quant(reshaped_entry, entry, md.dims,
-                            reshaped_md, qdims));
-                    return entries.set(arg, reshaped_entry);
-                };
-
-                if (!bcast_ok) return status::success;
-
-                scales_t reshaped_scales = gemm_attr.scales_;
-                zero_points_t reshaped_zp = gemm_attr.zero_points_;
-                precomputed_reductions_t reshaped_pr
-                        = gemm_attr.precomputed_reductions_;
-                auto adjust_all_quant = [&]() -> status_t {
-                    CHECK(adjust_quant(reshaped_scales, DNNL_ARG_SRC, *a_md,
-                            a_md_reshaped));
-                    CHECK(adjust_quant(reshaped_scales, DNNL_ARG_WEIGHTS, *b_md,
-                            b_md_reshaped));
-                    CHECK(adjust_quant(reshaped_scales, DNNL_ARG_DST, *c_md,
-                            c_md_reshaped));
-                    CHECK(adjust_quant(
-                            reshaped_zp, DNNL_ARG_SRC, *a_md, a_md_reshaped));
-                    CHECK(adjust_quant(reshaped_zp, DNNL_ARG_WEIGHTS, *b_md,
-                            b_md_reshaped));
-                    CHECK(adjust_quant(
-                            reshaped_zp, DNNL_ARG_DST, *c_md, c_md_reshaped));
-                    CHECK(adjust_quant(
-                            reshaped_pr, DNNL_ARG_SRC, *a_md, a_md_reshaped));
-                    CHECK(adjust_quant(reshaped_pr, DNNL_ARG_WEIGHTS, *b_md,
-                            b_md_reshaped));
-                    return status::success;
-                };
-                // Fall back to the original shapes if quantization cannot be
-                // reshaped.
-                if (adjust_all_quant() != status::success)
-                    return status::success;
-
-                // Reshaping successful - lock in changes
-                a_md = &a_md_reshaped;
-                b_md = &b_md_reshaped;
-                c_md = &c_md_reshaped;
-                if (with_bia) bias_md = &bia_md_reshaped;
-
-                gemm_attr.scales_ = std::move(reshaped_scales);
-                gemm_attr.zero_points_ = std::move(reshaped_zp);
-                gemm_attr.precomputed_reductions_ = std::move(reshaped_pr);
-                gemm_attr.post_ops_ = reshaped_post_ops;
-                return status::success;
-            };
-
-            VDISPATCH_MATMUL_SC(maybe_reshape(), VERBOSE_IMPL_HEURISTIC_FAIL,
-                    "2D/3D reshaping");
+            // reduce output is not handled by the reshape logic.
+            gemm_mds_t mds(*this, gemm_attr);
+            const bool allow_reshape
+                    = gpu_utils::dev_getenv("GEMM_ALLOW_RESHAPE", true);
+            if (!with_reduce() && allow_reshape && mds.normalize())
+                mds.apply(gemm_attr, a_md, b_md, c_md, bias_md);
 
             if (with_reduce()) {
                 VDISPATCH_MATMUL(reduce_kind() == matmul_reduce_kind::src,
@@ -368,8 +320,9 @@ struct gemm_t : public primitive_t {
 
             // We create a gemm_pd and resolve 'any' desc by querying gemm_pd
             VDISPATCH_MATMUL_SC(
-                    create_gemm_pd(gemm_pd_, engine, a_md, b_md, c_md, bias_md,
-                            acc_dt, &gemm_attr, false, sum_ab_, sum_ab_type_),
+                    create_gemm_pd(gemm_pd_, engine, &a_md, &b_md, &c_md,
+                            &bias_md, acc_dt, &gemm_attr, false, sum_ab_,
+                            sum_ab_type_),
                     VERBOSE_PRIMITIVE_CREATION_FAIL, "gemm");
             VDISPATCH_MATMUL_SC(set_default_params(), VERBOSE_UNSUPPORTED_TAG);
             VDISPATCH_MATMUL_SC(attr_.set_default_formats(dst_md(0)),
