@@ -515,6 +515,20 @@ TEST(iface_grouped_test_t, TestGroupedMatmulPatterns) {
     EXPECT_NO_THROW(
             matmul::primitive_desc(eng, src_var_k, wei_var_k, dst_dense_3d));
 
+    // Column-major src and dst (varM), K-major src and wei (varK)
+    EXPECT_NO_THROW(matmul::primitive_desc(eng,
+            memory::desc::grouped(
+                    {ngroups, DNNL_VARIABLE_DIM_VAL, K}, dt::f32, M, {0, 1, M}),
+            wei_dense_3d,
+            memory::desc::grouped({ngroups, DNNL_VARIABLE_DIM_VAL, N}, dt::f32,
+                    M, {0, 1, M})));
+    EXPECT_NO_THROW(matmul::primitive_desc(eng,
+            memory::desc::grouped(
+                    {ngroups, M, DNNL_VARIABLE_DIM_VAL}, dt::f32, K, {0, K, 1}),
+            memory::desc::grouped(
+                    {ngroups, DNNL_VARIABLE_DIM_VAL, N}, dt::f32, K, {0, 1, K}),
+            dst_dense_3d));
+
     // Unsupported cases:
 
     // grouped(varM) * dense 3D -> dense 3D
@@ -546,50 +560,64 @@ TEST(iface_grouped_test_t, TestGroupedMatmulScales) {
     const int ngroups = 2;
     const int M = 32, K = 64, N = 16;
 
-    // Masks are over src {G, M, K} and wei {G, K, N}
+    // Masks are over src {G, M, K} and wei {G, K, N} in both patterns
     const int src_rowwise = (1 << 0) | (1 << 1);
     const int src_k_blocked = src_rowwise | (1 << 2);
     const int wei_colwise = (1 << 0) | (1 << 2);
     const int wei_k_blocked = wei_colwise | (1 << 1);
 
-    auto src_md = memory::desc::grouped(
-            {ngroups, DNNL_VARIABLE_DIM_VAL, K}, dt::f8_e4m3, M);
-    auto wei_md = memory::desc({ngroups, K, N}, dt::f8_e4m3, tag::acb);
-    auto dst_md = memory::desc::grouped(
-            {ngroups, DNNL_VARIABLE_DIM_VAL, N}, dt::bf16, M);
+    for (bool var_k : {false, true}) {
+        // K-major src and wei for variable K
+        auto src_md = var_k
+                ? memory::desc::grouped({ngroups, M, DNNL_VARIABLE_DIM_VAL},
+                          dt::f8_e4m3, K, {0, K, 1})
+                : memory::desc::grouped(
+                          {ngroups, DNNL_VARIABLE_DIM_VAL, K}, dt::f8_e4m3, M);
+        auto wei_md = var_k
+                ? memory::desc::grouped({ngroups, DNNL_VARIABLE_DIM_VAL, N},
+                          dt::f8_e4m3, K, {0, 1, K})
+                : memory::desc({ngroups, K, N}, dt::f8_e4m3, tag::acb);
+        auto dst_md = var_k
+                ? memory::desc({ngroups, M, N}, dt::bf16, tag::abc)
+                : memory::desc::grouped(
+                          {ngroups, DNNL_VARIABLE_DIM_VAL, N}, dt::bf16, M);
 
-    // Row-wise src and column-wise wei scales (FP8 row-wise)
-    {
-        primitive_attr attr;
-        attr.set_scales_mask(DNNL_ARG_SRC, src_rowwise);
-        attr.set_scales_mask(DNNL_ARG_WEIGHTS, wei_colwise);
-        EXPECT_NO_THROW(
-                matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr));
-    }
+        // Row-wise src and column-wise wei scales (FP8 row-wise)
+        {
+            primitive_attr attr;
+            attr.set_scales_mask(DNNL_ARG_SRC, src_rowwise);
+            attr.set_scales_mask(DNNL_ARG_WEIGHTS, wei_colwise);
+            EXPECT_NO_THROW(
+                    matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr));
+        }
 
-    // K-blocked src and wei scales (MXFP8)
-    {
-        primitive_attr attr;
-        attr.set_scales(DNNL_ARG_SRC, src_k_blocked, {1, 32}, dt::e8m0);
-        attr.set_scales(DNNL_ARG_WEIGHTS, wei_k_blocked, {32, 1}, dt::e8m0);
-        EXPECT_NO_THROW(
-                matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr));
-    }
+        // K-blocked src and wei scales (MXFP8)
+        {
+            primitive_attr attr;
+            attr.set_scales(DNNL_ARG_SRC, src_k_blocked, {1, 32}, dt::e8m0);
+            attr.set_scales(DNNL_ARG_WEIGHTS, wei_k_blocked, {32, 1}, dt::e8m0);
+            EXPECT_NO_THROW(
+                    matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr));
+        }
 
-    // A mask covering the variable dim must cover G too
-    {
-        primitive_attr attr;
-        attr.set_scales_mask(DNNL_ARG_SRC, (1 << 1));
-        EXPECT_THROW(matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr),
-                dnnl::error);
-    }
+        // A mask covering the variable dim must cover G too
+        {
+            primitive_attr attr;
+            attr.set_scales_mask(
+                    DNNL_ARG_SRC, var_k ? (1 << 1) | (1 << 2) : (1 << 1));
+            EXPECT_THROW(
+                    matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr),
+                    dnnl::error);
+        }
 
-    // Groups go with K-blocked masks only
-    {
-        primitive_attr attr;
-        attr.set_scales(DNNL_ARG_SRC, src_rowwise, {1, 32}, dt::e8m0);
-        EXPECT_THROW(matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr),
-                dnnl::error);
+        // Groups go with K-blocked masks only
+        {
+            primitive_attr attr;
+            attr.set_scales(DNNL_ARG_SRC, src_rowwise, {1, 32}, dt::e8m0);
+            EXPECT_THROW(
+                    matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr),
+                    dnnl::error);
+        }
     }
 }
 
@@ -646,15 +674,8 @@ TEST(iface_grouped_test_t, TestGroupedVarKUnsupportedAttr) {
     // Default attributes are supported
     EXPECT_NO_THROW(matmul::primitive_desc(eng, src_md, wei_md, dst_md));
 
-    // Variable K supports only default attributes
-    // Scales
-    {
-        primitive_attr attr;
-        attr.set_scales_mask(DNNL_ARG_SRC, 0);
-        EXPECT_THROW(matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr),
-                dnnl::error);
-    }
-
+    // Scales (see TestGroupedMatmulScales) and binary_mul post-ops are
+    // supported for variable K
     // Zero points
     {
         primitive_attr attr;
@@ -663,7 +684,7 @@ TEST(iface_grouped_test_t, TestGroupedVarKUnsupportedAttr) {
                 dnnl::error);
     }
 
-    // Post-ops
+    // Eltwise post-ops
     {
         post_ops po;
         po.append_eltwise(algorithm::eltwise_swish, 1.f, 0.f);
@@ -671,6 +692,17 @@ TEST(iface_grouped_test_t, TestGroupedVarKUnsupportedAttr) {
         attr.set_post_ops(po);
         EXPECT_THROW(matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr),
                 dnnl::error);
+    }
+
+    // binary_mul with a dense per-group tensor, e.g., the NVFP4 global scale
+    {
+        post_ops po;
+        po.append_binary(algorithm::binary_mul,
+                memory::desc({ngroups, 1, 1}, dt::f32, tag::abc));
+        primitive_attr attr;
+        attr.set_post_ops(po);
+        EXPECT_NO_THROW(
+                matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr));
     }
 }
 
@@ -1043,21 +1075,22 @@ TEST(iface_grouped_test_t, TestBinaryPostOpDenseShapes) {
     auto dst_md = memory::desc::grouped(
             {ngroups, DNNL_VARIABLE_DIM_VAL, N}, dt::f32, total_m);
 
-    // A dense operand is supported per group
-    {
+    // A dense operand is supported if it does not vary along the variable dim:
+    // per tensor, per column, per group, per group and column
+    for (const auto &bin_dims : {memory::dims {1, 1, 1}, memory::dims {1, 1, N},
+                 memory::dims {ngroups, 1, 1}, memory::dims {ngroups, 1, N}}) {
         post_ops po;
         po.append_binary(algorithm::binary_mul,
-                memory::desc({ngroups, 1, 1}, dt::f32, tag::abc));
+                memory::desc(bin_dims, dt::f32, tag::abc));
         primitive_attr attr;
         attr.set_post_ops(po);
         EXPECT_NO_THROW(
                 matmul::primitive_desc(eng, src_md, wei_md, dst_md, attr));
     }
 
-    // A per-tensor operand is not supported, varying along the variable dim
-    // takes a grouped operand, and 2D operands don't match the dst rank
-    for (const auto &bin_md : {memory::desc({1, 1, 1}, dt::f32, tag::abc),
-                 memory::desc({1, total_m, 1}, dt::f32, tag::abc),
+    // Varying along the variable dim takes a grouped operand, and 2D operands
+    // don't match the dst rank
+    for (const auto &bin_md : {memory::desc({1, total_m, 1}, dt::f32, tag::abc),
                  memory::desc({ngroups, 1}, dt::f32, tag::ab)}) {
         post_ops po;
         po.append_binary(algorithm::binary_mul, bin_md);

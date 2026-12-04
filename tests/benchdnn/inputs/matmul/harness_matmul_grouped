@@ -1,0 +1,189 @@
+# Grouped GEMM harness for configurations that
+# harness_grouped_matmul_generated_ci doesn't generate yet (it replaced
+# Section A = variable M and Section B = variable K):
+# Section C = variable K scaled (fp8 with K-grouped scales)
+# Section D = layouts of grouped operands and row-wise variable K scales
+# Section E = variable M binary post-ops with dense tensors
+# Section F = variable K fp4 (MXFP4, NVFP4) and binary post-ops
+#
+# Grouped operands are 3D with the groups in dim 0, so masks are over src
+# {G, M, K} and wei {G, K, N} in both variants
+#
+# --- Section C: variable K scaled: fp8 with K-grouped scales ----------------
+# src[G, M, total_K] (col-major) * wei[G, total_K, N] -> dst[G, M, N] (dense)
+# Scales are a grid over total_K: src [M, total_K/gK], wei [total_K/gK, N/gN].
+# Group sizes must be multiples of the scales K group (profiles align to it)
+
+# Unscaled fp8
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16,f8_e5m2:f8_e4m3:f32
+--grouped=1:4:balanced
+4x16x64:4x64x32
+
+# MXFP8: e8m0 scales per 32 K elements
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16
+--dtag=abc,acb
+--attr-scales=src:7:e8m0:1x32+wei:7:e8m0:32x1
+--grouped=1:4:64+0+128+64
+4x32x256:4x256x48
+--grouped=1:4:balanced,1:4:hot.100
+4x33x256:4x256x48
+
+# DeepSeek Wgrad: f32 (SM90) or e8m0 (SM100) scales per 128 K elements
+--reset
+--dt=f8_e4m3:f8_e4m3:f32,f8_e4m3:f8_e4m3:bf16
+--attr-scales=src:7:f32:1x128+wei:7:f32:128x1,src:7:e8m0:1x128+wei:7:e8m0:128x1
+--grouped=1:3:128+0+256
+3x24x384:3x384x40
+--grouped=1:4:balanced
+4x24x512:4x512x40
+
+# Scale data types (f32, e8m0, f8_e4m3) on src and wei, one-sided scales,
+# K and N grouped wei scales
+--reset
+--dt=f8_e5m2:f8_e5m2:f16
+--attr-scales=src:7:f32:1x32+wei:7:f8_e4m3:64x1,src:7:f8_e4m3:1x32+wei:7:e8m0:32x1,src:7:e8m0:1x64+wei:7:f32:32x1,src:7:f8_e4m3:1x32,wei:7:f32:64x16
+--grouped=1:4:balanced
+4x32x256:4x256x48
+
+# Single group, and all tokens in one group
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16
+--attr-scales=src:7:e8m0:1x32+wei:7:e8m0:32x1
+--grouped=1:1:balanced
+1x24x96:1x96x40
+--grouped=1:6:hot.100
+6x24x96:6x96x40
+
+# Single K block (gK == total_K) next to empty groups
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16
+--attr-scales=src:7:e8m0:1x32,wei:7:e8m0:32x1,src:7:e8m0:1x32+wei:7:e8m0:32x1
+--grouped=1:2:32+0
+2x16x32:2x32x16
+--grouped=1:3:0+32+0
+3x16x32:3x32x16
+
+# --- Section D: layouts of grouped operands and row-wise variable K scales --
+# `--stag`, `--wtag`, and `--dtag` set to `abc` or `acb` pick the contiguous
+# dim of a grouped operand. K-major src (abc) and wei (acb) is the layout of
+# PyTorch _scaled_grouped_mm with 2D x 2D inputs
+
+# Variable K: K-major src and wei, unscaled
+--reset
+--dt=f32:f32:f32,bf16:bf16:bf16
+--stag=abc --wtag=acb
+--grouped=1:4:balanced
+4x64x100:4x100x32
+--grouped=1:6:hot
+6x64x100:6x100x32
+
+# Variable K MXFP8 in all four layout combinations
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16
+--stag=abc,acb --wtag=acb,abc
+--attr-scales=src:7:e8m0:1x32+wei:7:e8m0:32x1
+--grouped=1:4:64+0+128+64
+4x32x256:4x256x48
+
+# Variable K DeepSeek Wgrad in the K-major layout
+--reset
+--dt=f8_e4m3:f8_e4m3:f32
+--stag=abc --wtag=acb
+--attr-scales=src:7:f32:1x128+wei:7:f32:128x1
+--grouped=1:3:128+0+256
+3x24x384:3x384x40
+
+# Variable K FP8 row-wise: src per group and row [G, M], wei per group and
+# column [G, N], also next to K-grouped wei scales
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16,f8_e5m2:f8_e5m2:bf16
+--stag=any,abc --wtag=any,acb
+--attr-scales=src:3+wei:5,src:3,wei:5,src:3+wei:7:f32:32x1
+--grouped=1:4:balanced
+4x16x96:4x96x24
+--grouped=1:3:0+32+64
+3x16x96:3x96x24
+
+# Variable M: column-major src and dst
+--reset
+--dt=f32:f32:f32,bf16:bf16:bf16
+--stag=acb --wtag=abc,acb --dtag=abc,acb
+--grouped=0:4:balanced,0:4:hot.100
+4x32x64:4x64x32
+
+# Variable M FP8 row-wise and MXFP8 with column-major src and dst, and bias
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16
+--stag=acb --wtag=acb --dtag=acb
+--attr-scales=src:3+wei:5,src:7:e8m0:1x32+wei:7:e8m0:32x1
+--bia-dt=undef,f32 --bia_mask=2
+--grouped=0:4:balanced
+4x32x128:4x128x64
+
+# --- Section E: variable M binary post-ops with dense tensors ---------------
+# Masks are over the 3D dst {G, M, N}: a dense tensor constant along M is per
+# tensor (0), per group (1), per column (4), or per group and column (5)
+--reset
+--dt=f32:f32:f32,bf16:bf16:bf16
+--attr-post-ops=mul:f32:0,mul:f32:1,mul:f32:4,mul:f32:5,mul:f32:5+mul:f32:7:grouped
+--grouped=0:4:balanced,0:4:16+0+40+8
+4x64x128:4x128x48
+
+# NVFP4-like per-tensor global scale and per group and column scales
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16
+--wtag=acb
+--attr-scales=src:3+wei:5
+--attr-post-ops=mul:f32:0,mul:f32:5
+--grouped=0:4:balanced
+4x32x64:4x64x32
+
+# --- Section F: variable K fp4 (MXFP4, NVFP4) and binary post-ops -----------
+# MXFP4 has e8m0 scales per 32 K elements. NVFP4 has f8_e4m3 scales per 16 K
+# elements and a per-group f32 global scale, the product of the src and wei
+# ones, as a dense [G, 1, 1] binary multiplication. fp4 is packed along the
+# contiguous dim, so K-major src (abc) and wei (acb) are packed along K
+
+# Unscaled fp4 in all four layout combinations
+--reset
+--dt=f4_e2m1:f4_e2m1:bf16,f4_e2m1:f4_e2m1:f32
+--stag=abc,acb --wtag=acb,abc
+--grouped=1:4:balanced
+4x32x128:4x128x48
+
+# MXFP4
+--reset
+--dt=f4_e2m1:f4_e2m1:bf16
+--stag=abc,acb --wtag=acb,abc
+--attr-scales=src:7:e8m0:1x32+wei:7:e8m0:32x1
+--grouped=1:4:64+0+128+64,1:4:balanced,1:4:hot.100
+4x32x256:4x256x48
+
+# NVFP4
+--reset
+--dt=f4_e2m1:f4_e2m1:bf16,f4_e2m1:f4_e2m1:f32
+--stag=abc,acb --wtag=acb,abc
+--attr-scales=src:7:f8_e4m3:1x16+wei:7:f8_e4m3:16x1
+--attr-post-ops=mul:f32:1
+--grouped=1:4:16+0+48+64
+4x32x128:4x128x48
+--grouped=1:3:balanced
+3x32x128:3x128x48
+
+# Dense binary post-ops over the dst {G, M, N}: per tensor (0), per group (1),
+# per column (4), or per group and column (5), also next to scales
+--reset
+--dt=f32:f32:f32,bf16:bf16:bf16
+--attr-post-ops=mul:f32:0,mul:f32:1,mul:f32:4,mul:f32:5,mul:bf16:1+mul:f32:4
+--grouped=1:4:balanced,1:4:32+0+80+16
+4x24x128:4x128x40
+
+--reset
+--dt=f8_e4m3:f8_e4m3:bf16
+--stag=abc --wtag=acb
+--attr-scales=src:3+wei:5,src:7:e8m0:1x32+wei:7:e8m0:32x1
+--attr-post-ops=mul:f32:1,mul:f32:5
+--grouped=1:4:64+0+128+64
+4x32x256:4x256x48

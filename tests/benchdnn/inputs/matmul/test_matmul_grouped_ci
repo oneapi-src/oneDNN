@@ -1,5 +1,6 @@
 --reset
 --batch=harness_grouped_matmul_generated_ci
+--batch=harness_matmul_grouped
 --batch=harness_matmul_grouped_decompression_u3
 --batch=harness_matmul_grouped_decompression_sbzp
 

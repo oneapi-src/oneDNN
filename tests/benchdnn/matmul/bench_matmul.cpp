@@ -192,10 +192,12 @@ int verify_input(const settings_t &s, const settings_t &def) {
 //
 // Shapes are 3D with the groups first, the variable dim is the total over
 // groups. Two configurations are supported:
-//  - variable M with DIM_IDX=0: src is [G, total_M, K] (row-major), wei is
-//    dense [G, K, N], dst is [G, total_M, N],
-//  - variable K with DIM_IDX=1: src is [G, M, total_K] (col-major), wei is
-//    [G, total_K, N] (row-major), dst is dense [G, M, N]
+//  - variable M with DIM_IDX=0: src is [G, total_M, K] (row-major by
+//    default), wei is dense [G, K, N], dst is [G, total_M, N],
+//  - variable K with DIM_IDX=1: src is [G, M, total_K] (col-major by
+//    default), wei is [G, total_K, N] (row-major by default), dst is dense
+//    [G, M, N]
+// Tags of grouped operands select their other layout
 int verify_grouped_input(const settings_t &s, const settings_t &def) {
     if (!s.sparse_options[0].is_grouped(DNNL_ARG_SRC)) return OK;
 

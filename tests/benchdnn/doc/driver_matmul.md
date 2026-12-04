@@ -55,17 +55,20 @@ where *matmul-knobs* are:
             destination is `[G,total_M,N]`. When `K` is variable, the source is
             `[G,M,total_K]`, weights are `[G,total_K,N]`, and the destination
             is dense `[G,M,N]`.
-            Grouped tensors have a fixed layout with the variable dimension
-            outermost: row-major source and destination when `M` is variable,
-            column-major source and row-major weights when `K` is variable.
-            `--stag`, `--wtag`, `--dtag` and `--strides` apply only to the
-            dense tensor: the weights when `M` is variable and the destination
-            when `K` is variable.
+            By default, grouped tensors have the variable dimension outermost:
+            row-major source and destination when `M` is variable, column-major
+            source and row-major weights when `K` is variable. For grouped
+            tensors, `--stag`, `--wtag`, and `--dtag` set to `abc` (`ab`,
+            `abx`) make the last dim contiguous and `acb` (`ba`, `aby`) the
+            middle one, `any` gives the default layout. `--strides` applies
+            only to the dense tensor: the weights when `M` is variable and the
+            destination when `K` is variable.
             Multiple configs can be comma-separated to iterate over them; they
             must have the same `NUM_GROUPS`.
             Masks of `--attr-scales` and `--attr-zero-points` are over the 3D
-            operands, src `{G, M, K}` and weights `{G, K, N}`: e.g., `src:3`
-            gives row-wise and `src:7` K-grouped src scales.
+            operands, src `{G, M, K}` and weights `{G, K, N}`, for variable
+            `M` and `K` alike: e.g., `src:3` gives row-wise and `src:7`
+            K-grouped src scales.
             Example: `--grouped=0:4:32+0+32+96 4x160x512:4x512x256`
             means `M` dimension is variable, `4` experts are used, `32, 0, ...`
             are sizes of each group with total `32+0+32+96 = 160`.
@@ -89,6 +92,11 @@ where *matmul-knobs* are:
             Optional `PARAM` is attached to `PROFILE` with a `.`.
             Optional `HINT` is the max_variable_dim dispatch hint, if not
             provided, it defaults to the largest generated group.
+            Note: when `K` is variable and scales are grouped along `K`, every
+            group size must be a multiple of the coarsest scales `K` group
+            `gK`. Profiles hand out sizes in units of `gK`, so `decode`
+            requires `total_K / gK <= NUM_GROUPS`. Problems with other sizes
+            are skipped as invalid.
             Example: `--grouped=0:64:balanced 64x512x512:64x512x256`
             Example: `--grouped=0:64:balanced:512 64x512x512:64x512x256`
             Example: `--grouped=0:32:hot.80 32x256x512:32x512x256`

@@ -83,7 +83,8 @@ status_t check_post_op_chain(const primitive_attr_t &attr,
 
             const memory_desc_wrapper po_mdw(po.entry_[i].binary.src1_desc);
             if (!po_mdw.is_grouped_desc() && po_mdw.nelems() == ngroups
-                    && !po_mdw.is_host_scalar_desc()) {
+                    && !po_mdw.is_host_scalar_desc()
+                    && po_mdw.dims()[0] == ngroups) {
                 // [G, 1] operand: one scale per group (expert), e.g. nvfp4
                 // per-expert global f32 scale
                 VDISPATCH_MATMUL_IC(po_mdw.data_type() == data_type::f32,
