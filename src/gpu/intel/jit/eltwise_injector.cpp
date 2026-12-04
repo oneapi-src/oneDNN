@@ -162,7 +162,7 @@ int eltwise_injector_f32_t<ngen_generator_t>::phase_count(alg_kind_t alg) {
             case eltwise_relu:
             case eltwise_relu_use_dst_for_bwd: return (alpha_ == 0) ? 1 : 2;
             case eltwise_soft_relu: return 10;
-            case eltwise_swish: return (hw() < gpu_xe3p) ? 5 : 3;
+            case eltwise_swish: return 5;
             case eltwise_tanh:
             case eltwise_tanh_use_dst_for_bwd: return (hw() < gpu_xe3p) ? 6 : 1;
             case eltwise_linear: return (beta_ == 0) ? 1 : 2;
@@ -574,23 +574,17 @@ template <typename ngen_generator_t>
 void eltwise_injector_f32_t<ngen_generator_t>::swish_compute_fwd(
         int simd, const ngen::GRF &r, int phase, int off) {
     auto temp = scratch_[off].f();
-    if (hw() < gpu_xe3p) {
-        const float log2e = 1.442695f; // log_2(e)
-        switch (phase) {
-            case 0: h->mul(simd, temp, r, -1.f * log2e * alpha_); break;
-            case 1: h->exp(simd, temp, temp); break;
-            case 2: h->add(simd, temp, temp, 1.f); break;
-            case 3: h->inv(simd, temp, temp); break;
-            case 4: h->mul(simd, r, r, temp); break;
-            default: assert(!"invalid phase");
-        }
-    } else {
-        switch (phase) {
-            case 0: h->mul(simd, temp, r, alpha_); break;
-            case 1: h->sigm(simd, temp, temp); break;
-            case 2: h->mul(simd, r, r, temp); break;
-            default: assert(!"invalid phase");
-        }
+    // Note: the native sigm instruction (Xe3p+) is not used here: its absolute
+    // error (~1e-8) flushes or distorts tiny x * sigmoid(alpha * x) results,
+    // which become significant under per-group dynamic scaling (e.g. MX dst).
+    const float log2e = 1.442695f; // log_2(e)
+    switch (phase) {
+        case 0: h->mul(simd, temp, r, -1.f * log2e * alpha_); break;
+        case 1: h->exp(simd, temp, temp); break;
+        case 2: h->add(simd, temp, temp, 1.f); break;
+        case 3: h->inv(simd, temp, temp); break;
+        case 4: h->mul(simd, r, r, temp); break;
+        default: assert(!"invalid phase");
     }
 }
 
