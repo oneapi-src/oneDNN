@@ -490,3 +490,9 @@ g1mb1ic48ih10iw1oc48kh128kw1ph64pw0
 --reset
 --dt=f8_e4m3:f8_e4m3:f8_e4m3
 mb1ic60ih30oc120oh15kh3sh2ph1
+
+# fp8 select post-op on AMX brgemm conv (uker and post-ops kernel)
+--reset
+--dt=f16,bf16 --attr-post-ops=select:f8_e4m3.per_tensor,select:f8_e4m3.per_oc,select:f8_e4m3.common
+mb16ic32ih4oc16oh4kh1ph0
+mb1ic16384ih1oc16oh1kh3ph1

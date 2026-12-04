@@ -78,6 +78,11 @@ struct fp8_conversion_base_t {
     virtual void bcst_f8_to_f32(
             const Xbyak::Xmm &xmm_out, const Xbyak::Operand &op_in);
 
+    bool is_scratch_vmm(int idx) const {
+        return utils::one_of(idx, xmm_aux1_.getIdx(), xmm_aux2_.getIdx(),
+                xmm_aux3_.getIdx());
+    }
+
 protected:
     jit_generator_t *const host_;
     Xbyak::Label label_table_to_f8_;

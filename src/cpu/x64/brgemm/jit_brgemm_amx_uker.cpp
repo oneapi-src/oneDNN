@@ -83,14 +83,16 @@ struct jit_brgemm_amx_uker_t : public brgemm_kernel_t {
         if (brg.with_eltwise || brg.with_binary || brg.with_sum) {
 
             static constexpr bool preserve_gpr = true;
-            // we don't use zmm1 for storing vectors
-            // so we don't need to preserve vmm
+            // Use zmm4 as the binary injector helper: fp8_emu_xmm_1..3 occupy
+            // zmm1..3, so f8_e4m3 conversion clobbers them while binary_select
+            // holds its condition mask in the helper vmm. zmm4 is unused during
+            // post-ops, so preserve_vmm can stay false.
             static constexpr bool preserve_vmm = false;
             static constexpr bool use_exact_tail_scalar_bcast = false;
             const auto dst_md_wrapper = memory_desc_wrapper(brg.dst_md());
 
             const binary_injector::rhs_arg_static_params_t rhs_sp {
-                    Xbyak::Zmm(1).getIdx(), this->r14, this->r15, this->r13,
+                    Xbyak::Zmm(4).getIdx(), this->r14, this->r15, this->r13,
                     preserve_gpr, preserve_vmm,
                     GET_OFF(post_ops_binary_rhs_arg_vec), GET_OFF(data_C_ptr_),
                     dst_md_wrapper, brg.ldb_tail, ld_tail_mask,

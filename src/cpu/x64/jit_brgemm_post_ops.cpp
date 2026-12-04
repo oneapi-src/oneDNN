@@ -81,9 +81,10 @@ dnnl::impl::cpu::x64::jit_brgemm_kernel_post_ops_t<
         static constexpr bool preserve_gpr = true;
         static constexpr bool preserve_vmm = true;
         static constexpr bool use_exact_tail_scalar_bcast = false;
-
+        // emu_reserv_1..5 occupy vmm_tmp(4)..vmm_tmp(8), so keep the helper
+        // vmm out of the fp8 converter scratch range.
         const binary_injector::rhs_arg_static_params_t rhs_sp {
-                vmm_tmp(4).getIdx(), this->r14, this->r15, this->r13,
+                vmm_tmp(0).getIdx(), this->r14, this->r15, this->r13,
                 preserve_gpr, preserve_vmm, GET_OFF(ptr_binary_post_ops_rhs),
                 GET_OFF(dst_orig), memory_desc_wrapper(brg_.dst_md()),
                 static_cast<int>(brg_.load_dim % brg_.ld_block), k_tail_mask,
