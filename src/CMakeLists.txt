@@ -142,8 +142,7 @@ if(WIN32)
     add_definitions_with_host_compiler(-DWIN32_LEAN_AND_MEAN)
 endif()
 
-# Windows does not support weak/strong symbols and no guarrantees by the linker
-# for out_of_memory testing to work. Not tested on macOS
+# Memory protection of debug buffers is implemented only with `mprotect`.
 if(UNIX)
     if(DNNL_ENABLE_MEM_DEBUG)
         add_definitions_with_host_compiler(-DDNNL_ENABLE_MEM_DEBUG)
@@ -242,6 +241,22 @@ target_link_libraries_install(${LIB_PACKAGE_NAME} "${EXTRA_SHARED_LIBS}")
 if(DNNL_LIBRARY_TYPE STREQUAL "STATIC")
     target_link_libraries_install(${LIB_PACKAGE_NAME} "${EXTRA_STATIC_LIBS}")
 endif()
+
+# Unit tests link the library objects statically to reach internal symbols
+# regardless of their visibility, so the shipped library exports nothing for
+# them. Excluded from `all` to be built only when a unit test requests it.
+set(DNNL_UNIT_ARCHIVE ${LIB_PACKAGE_NAME}_unit_archive)
+add_library(${DNNL_UNIT_ARCHIVE} STATIC EXCLUDE_FROM_ALL ${LIB_DEPS})
+target_link_libraries(${DNNL_UNIT_ARCHIVE} PUBLIC
+    ${STATIC_LIB_DEPS} ${SHARED_LIB_DEPS}
+    ${EXTRA_SHARED_LIBS} ${EXTRA_STATIC_LIBS})
+if(DNNL_X64_USE_ZEN)
+    target_link_zendnnl(${DNNL_UNIT_ARCHIVE} PUBLIC)
+endif()
+target_include_directories(${DNNL_UNIT_ARCHIVE} PUBLIC
+    ${PROJECT_BINARY_DIR}/include
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    )
 
 foreach(object_library IN LISTS LIB_DEPS)
     string(REPLACE "$<TARGET_OBJECTS:" "" object_library "${object_library}")

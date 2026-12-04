@@ -58,10 +58,7 @@ include_directories_with_host_compiler(${PROJECT_SOURCE_DIR})
 include_directories_with_host_compiler(${PROJECT_SOURCE_DIR}/src)
 
 if(WIN32 AND NOT MINGW)
-    if("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Intel")
-        # 2415: unused variable
-        append(CMAKE_TEST_CCXX_NOWARN_FLAGS "/Qdiag-disable:2415")
-    elseif("${CMAKE_CXX_COMPILER_ID}" STREQUAL "MSVC")
+    if("${CMAKE_CXX_COMPILER_ID}" STREQUAL "MSVC")
         # c4244: conversion with possible loss of data
         # c4996: unsafe / deprecated functions
         append(CMAKE_TEST_CCXX_NOWARN_FLAGS "/wd4996 /wd4244")

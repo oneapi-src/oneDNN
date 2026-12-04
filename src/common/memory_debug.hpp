@@ -58,12 +58,7 @@ static inline bool is_mem_debug_overflow() {
 #endif
 }
 
-// Export the memory_debug::malloc symbol to for external linkage.
-#ifdef DNNL_ENABLE_MEM_DEBUG
-void DNNL_API *malloc(size_t size, int alignment);
-#else
 void *malloc(size_t size, int alignment);
-#endif
 void free(void *p);
 
 size_t protect_size();

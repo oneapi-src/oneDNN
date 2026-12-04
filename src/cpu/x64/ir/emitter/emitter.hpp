@@ -86,16 +86,14 @@ struct postops_injector_t;
 // ISA-specific (an AVX-512 tail opmask has no AVX2 counterpart), which is why
 // neither the IR builder nor the emitter names them. It is null when the kernel
 // has no post-ops, which is also when the IR has no `inject_postops` operation.
-//
-// Export for testing.
-void DNNL_API emit(jit_generator_t &gen, const ir_t &ir,
-        const reg_alloc_result_t &alloc, const reg_config_t &reg_cfg,
-        data_section_t &data, postops_injector_t *postops = nullptr);
+void emit(jit_generator_t &gen, const ir_t &ir, const reg_alloc_result_t &alloc,
+        const reg_config_t &reg_cfg, data_section_t &data,
+        postops_injector_t *postops = nullptr);
 
 // Emit the accumulated static data after the kernel's postamble. It aligns,
 // binds each label and then write the data bytes with `db`.
 // Must be called once, after the emitter and the postamble.
-void DNNL_API emit_data_section(jit_generator_t &gen, data_section_t &data);
+void emit_data_section(jit_generator_t &gen, data_section_t &data);
 
 } // namespace ir
 } // namespace x64

@@ -58,7 +58,7 @@ usm_unique_ptr_t allocate_usm(size_t size, const engine &eng) {
 
 class ocl_memory_usm_test_t : public ::testing::Test {};
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, Constructor) {
+TEST(ocl_memory_usm_test_t, Constructor) {
     SKIP_IF(engine::get_count(engine::kind::gpu) == 0, "Engine not found.");
 
     engine eng(engine::kind::gpu, 0);
@@ -88,7 +88,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, Constructor) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, ConstructorNone) {
+TEST(ocl_memory_usm_test_t, ConstructorNone) {
     SKIP_IF(engine::get_count(engine::kind::gpu) == 0, "Engine not found.");
 
     engine eng(engine::kind::gpu, 0);
@@ -101,7 +101,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, ConstructorNone) {
     ASSERT_EQ(ocl_interop::memory_kind::usm, ocl_interop::get_memory_kind(mem));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, ConstructorAllocate) {
+TEST(ocl_memory_usm_test_t, ConstructorAllocate) {
     SKIP_IF(engine::get_count(engine::kind::gpu) == 0, "Engine not found.");
 
     engine eng(engine::kind::gpu, 0);
@@ -125,7 +125,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, ConstructorAllocate) {
     mem.unmap_data(mapped_ptr);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, DefaultConstructor) {
+TEST(ocl_memory_usm_test_t, DefaultConstructor) {
     SKIP_IF(engine::get_count(engine::kind::gpu) == 0, "Engine not found.");
 
     engine eng(engine::kind::gpu, 0);
@@ -149,7 +149,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, DefaultConstructor) {
     mem.unmap_data(mapped_ptr);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, HostScalarConstructor) {
+TEST(ocl_memory_usm_test_t, HostScalarConstructor) {
     SKIP_IF(engine::get_count(engine::kind::gpu) == 0, "Engine not found.");
 
     engine eng(engine::kind::gpu, 0);
@@ -236,15 +236,15 @@ TEST(ocl_memory_usm_test, ErrorMakeMemoryUsingSystemMemory) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, DeviceMapUnmap) {
+TEST(ocl_memory_usm_test_t, DeviceMapUnmap) {
     test_usm_map_unmap(ocl::usm::malloc_device, ocl::usm::free);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, SharedMapUnmap) {
+TEST(ocl_memory_usm_test_t, SharedMapUnmap) {
     test_usm_map_unmap(ocl::usm::malloc_shared, ocl::usm::free);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, TestSparseMemoryCreation) {
+TEST(ocl_memory_usm_test_t, TestSparseMemoryCreation) {
     engine eng(engine::kind::gpu, 0);
     const int nnz = 12;
     memory::desc md;
@@ -283,7 +283,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, TestSparseMemoryCreation) {
     ASSERT_EQ(mem.get_data_handle(2), nullptr);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(ocl_memory_usm_test_t, TestSparseMemoryMapUnmap) {
+TEST(ocl_memory_usm_test_t, TestSparseMemoryMapUnmap) {
     engine eng(engine::kind::gpu, 0);
 
     const int nnz = 2;

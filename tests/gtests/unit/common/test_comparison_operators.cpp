@@ -76,7 +76,7 @@ TEST(comparison_operators_t, TestAttrDataQparams) {
     TEST_SELF_COMPARISON(attr);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(comparison_operators_t, TestAttrWeightsQparams) {
+TEST(comparison_operators_t, TestAttrWeightsQparams) {
     dnnl::primitive_attr attr;
 
     attr.set_rnn_weights_qparams(0, {NAN});
@@ -86,8 +86,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(comparison_operators_t, TestAttrWeightsQparams) {
     TEST_SELF_COMPARISON(attr);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(
-        comparison_operators_t, TestAttrWeightsProjectionQparams) {
+TEST(comparison_operators_t, TestAttrWeightsProjectionQparams) {
     dnnl::primitive_attr attr;
 
     attr.set_rnn_weights_projection_qparams(0, {NAN});
@@ -106,7 +105,7 @@ TEST(comparison_operators_t, TestSumPostOp) {
     TEST_SELF_COMPARISON(attr);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(comparison_operators_t, TestDepthwisePostOp) {
+TEST(comparison_operators_t, TestDepthwisePostOp) {
     dnnl::primitive_attr attr;
     dnnl::post_ops ops;
 
@@ -116,7 +115,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(comparison_operators_t, TestDepthwisePostOp) {
     TEST_SELF_COMPARISON(attr);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(comparison_operators_t, TestBinarySelectPostOp) {
+TEST(comparison_operators_t, TestBinarySelectPostOp) {
     const memory::dims dims = {2, 3};
     memory::desc src1_md(dims, memory::data_type::f32, memory::format_tag::ab);
     memory::desc src2_full_md(

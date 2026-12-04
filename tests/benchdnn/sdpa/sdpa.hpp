@@ -176,7 +176,7 @@ struct prb_t : public prb_vdims_t, public base_prb_t {
             mb *= qdims[i];
 
         // Forward: 2 matmuls (Q*K^T and prob*V).
-        // Backward: 5 matmuls (2.5x forward, cf. test_sdpa.cpp flash_flops).
+        // Backward: 5 matmuls (2.5x forward).
         // Causal masks halve the effective flop count.
         double fwd_ops = 2.0 * mb * n_queries * n_keys * head_size
                 + 2.0 * mb * n_queries * n_values * n_keys;

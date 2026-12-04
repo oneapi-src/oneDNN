@@ -253,8 +253,7 @@ struct binary_attr_test_t
     : public ::testing::TestWithParam<
               std::tuple<memory::dims, memory::dims, memory::format_tag>> {};
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(
-        binary_attr_test_t, TestBinaryShouldCallSameImplementationWithPostops) {
+TEST_P(binary_attr_test_t, TestBinaryShouldCallSameImplementationWithPostops) {
     auto engine_kind = get_test_engine_kind();
     SKIP_IF(!DNNL_X64 || engine_kind != engine::kind::cpu,
             "Binary impl_info_str should be same only on x64 CPU");

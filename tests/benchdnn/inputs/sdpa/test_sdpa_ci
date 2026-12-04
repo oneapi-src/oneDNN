@@ -38,7 +38,7 @@
 --match=Small
 --batch=shapes_basic
 
-# Transformer-derived shapes (cf. tests/gtests/internals/test_sdpa.cpp)
+# Transformer-derived shapes
 --reset
 --dt=f16,bf16
 --batch=shapes_transformer_gpu

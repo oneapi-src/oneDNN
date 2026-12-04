@@ -127,7 +127,7 @@ protected:
 // across forward and backward pass
 // TODO: Enable similar tests for convolution once brgemm kernel's support
 // is complete
-HANDLE_EXCEPTIONS_FOR_TEST_F(weights_format_test_t, InnerProductWeightsCheck) {
+TEST_F(weights_format_test_t, InnerProductWeightsCheck) {
     const bool do_skip = !DNNL_X64 || (DNNL_CPU_RUNTIME == DNNL_RUNTIME_NONE)
             || (get_test_engine_kind() != engine::kind::cpu);
     SKIP_IF(do_skip,

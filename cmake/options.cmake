@@ -286,8 +286,6 @@ onednn_option(BUILD_FOR_CI OFF
 
 onednn_option(ENABLE_MEM_DEBUG OFF "Enables memory-related debug functionality,
     such as buffer overflow (default) and underflow, using gtests and benchdnn.
-    Additionally, this option enables testing of out-of-memory handling by the
-    library, such as failed memory allocations, using primitive-related gtests.
     This feature is experimental and is only available on Linux.") # internal
 
 onednn_option(ENABLE_STACK_CHECKER OFF "Enables stack checker that can be used to get

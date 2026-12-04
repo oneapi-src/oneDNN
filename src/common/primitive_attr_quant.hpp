@@ -149,18 +149,7 @@ struct quant_entry_t {
         return get_md(out_md, *base_md);
     }
 
-    // Note: keep the definition here to satisfy the
-    // `gtests/internals/test_comparison_operators` linking requirements which
-    // mandates bodies to be in the header file.
-    bool operator==(const quant_entry_t &rhs) const {
-        return mask_ == rhs.mask_ && data_type_ == rhs.data_type_
-                && group_ndims_ == rhs.group_ndims_
-                && IMPLICATION(group_ndims_ > 0,
-                        utils::array_cmp(
-                                group_dims_, rhs.group_dims_, group_ndims_))
-                && qmode_ == rhs.qmode_
-                && is_host_scalar_ == rhs.is_host_scalar_;
-    }
+    bool operator==(const quant_entry_t &rhs) const;
 
     size_t get_hash() const;
 

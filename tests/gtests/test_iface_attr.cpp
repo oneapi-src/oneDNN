@@ -127,7 +127,7 @@ TEST_F(attr_test_t, TestDeterministic) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestScratchpadArg) {
+TEST_F(attr_test_t, TestScratchpadArg) {
     engine eng = get_test_engine();
 
     const memory::dim N = 2, C = 2, W = 2;
@@ -295,7 +295,7 @@ TEST_F(attr_test_t, TestScalesBeforeZeroPoints) {
             attr.set_zero_points(wei, 0, {}, data_type::s32, true, sbzp));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestScalesBeforeZeroPointsMatmul) {
+TEST_F(attr_test_t, TestScalesBeforeZeroPointsMatmul) {
     engine eng = get_test_engine();
     const auto sbzp = quantization_mode::static_sbzp;
     const int wei = DNNL_ARG_WEIGHTS;
@@ -415,7 +415,7 @@ TEST_F(attr_test_t, TestPrecomputedReductionsWithGroups) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestScales) {
+TEST_F(attr_test_t, TestScales) {
     dnnl::primitive_attr attr;
     const std::vector<int> supported_args = {DNNL_ARG_SRC_0, DNNL_ARG_SRC_1,
             DNNL_ARG_MULTIPLE_SRC, DNNL_ARG_MULTIPLE_SRC + 42};
@@ -430,7 +430,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestScales) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestScalesWithGroups) {
+TEST_F(attr_test_t, TestScalesWithGroups) {
     dnnl::primitive_attr attr;
 
     const std::vector<int> supported_args = {DNNL_ARG_SRC, DNNL_ARG_WEIGHTS};
@@ -483,7 +483,7 @@ TEST_F(attr_test_t, TestScalesExpectFailure) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestRNNDataQuantization) {
+TEST_F(attr_test_t, TestRNNDataQuantization) {
     dnnl::primitive_attr attr;
 
     float scale = NAN, shift = NAN;
@@ -500,7 +500,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestRNNDataQuantization) {
     ASSERT_EQ(shift, 2.f);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestRNNWeightsQuantization) {
+TEST_F(attr_test_t, TestRNNWeightsQuantization) {
     dnnl::primitive_attr attr;
 
     int scales_mask = INT_MAX;
@@ -529,7 +529,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestRNNWeightsQuantization) {
     ASSERT_EQ(scales[2], 4.f);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestRNNProjWeightsQuantization) {
+TEST_F(attr_test_t, TestRNNProjWeightsQuantization) {
     dnnl::primitive_attr attr;
 
     int scales_mask = INT_MAX;
@@ -558,7 +558,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestRNNProjWeightsQuantization) {
     ASSERT_EQ(scales[2], 4.f);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestPostOps) {
+TEST_F(attr_test_t, TestPostOps) {
     dnnl::primitive_attr attr;
     dnnl::post_ops ops;
 
@@ -654,7 +654,7 @@ TEST_F(attr_test_t, TestPostOpsCheckLimit) {
             memory::desc({1}, data_type::s8, memory::format_tag::a)));
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestSumPostOpQuantization) {
+TEST_F(attr_test_t, TestSumPostOpQuantization) {
 #define ALLOW_UNIMPL(f) \
     EXPECT_NO_THROW( \
             catch_expected_failures([&]() { f; }, false, dnnl_success, true))
@@ -759,7 +759,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestSumPostOpQuantization) {
                 }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, DepthwiseFusionPostop) {
+TEST_F(attr_test_t, DepthwiseFusionPostop) {
     dnnl::primitive_attr attr;
     dnnl::post_ops ops;
 
@@ -842,7 +842,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, DepthwiseFusionPostop) {
     ASSERT_EQ(padding, 1);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, DepthwiseFusion) {
+TEST_F(attr_test_t, DepthwiseFusion) {
 
     auto engine_kind = get_test_engine_kind();
     SKIP_IF(engine_kind != engine::kind::cpu,
@@ -893,16 +893,11 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, DepthwiseFusion) {
         ASSERT_NO_THROW(impl_info_fused = pd.impl_info_str(););
 
         // Make sure ref fused impl is not deployed.
-        // NOTE: When out_of_memory testing enabled, all implementations that
-        // construct primitive attributes will fail, hence the ref
-        // implementation is deployed.
-        if (!test_out_of_memory()) {
-            ASSERT_EQ(impl_info_fused, impl_info_unfused);
-        }
+        ASSERT_EQ(impl_info_fused, impl_info_unfused);
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, InnerProdBlockedWeights) {
+TEST_F(attr_test_t, InnerProdBlockedWeights) {
     auto engine_kind = get_test_engine_kind();
     bool skip_test = !DNNL_X64 || (DNNL_CPU_RUNTIME == DNNL_RUNTIME_NONE)
             || (engine_kind != engine::kind::cpu);
@@ -938,7 +933,7 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, InnerProdBlockedWeights) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestGetAttr) {
+TEST_F(attr_test_t, TestGetAttr) {
     auto engine_kind = get_test_engine_kind();
     SKIP_IF(engine_kind != engine::kind::cpu,
             "Depthwise fusion is only supported on CPU engine");
@@ -966,18 +961,12 @@ HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestGetAttr) {
     auto cd_pd_dw = convolution_forward::primitive_desc(eng,
             prop_kind::forward_inference, algorithm::convolution_auto, dat_md,
             wht_md, dat_md, {1, 1}, {0, 0}, {0, 0}, attr_dw);
-    if (test_out_of_memory()) {
-        attr_s = bin_pd.get_primitive_attr();
-        attr_os = cd_pd_os.get_primitive_attr();
-        attr_dw = cd_pd_dw.get_primitive_attr();
-    } else {
-        ASSERT_NO_THROW(attr_s = bin_pd.get_primitive_attr());
-        ASSERT_NO_THROW(attr_os = cd_pd_os.get_primitive_attr());
-        ASSERT_NO_THROW(attr_dw = cd_pd_dw.get_primitive_attr());
-    }
+    ASSERT_NO_THROW(attr_s = bin_pd.get_primitive_attr());
+    ASSERT_NO_THROW(attr_os = cd_pd_os.get_primitive_attr());
+    ASSERT_NO_THROW(attr_dw = cd_pd_dw.get_primitive_attr());
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST_F(attr_test_t, TestGetCppObjects) {
+TEST_F(attr_test_t, TestGetCppObjects) {
     SKIP_IF_CUDA(true, "Binary post-op is not supported for CUDA");
     SKIP_IF_HIP(true, "Binary post-op is not supported for HIP");
 

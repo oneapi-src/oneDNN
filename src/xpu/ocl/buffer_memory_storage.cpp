@@ -46,7 +46,7 @@ status_t buffer_memory_storage_t::init_allocate(size_t size) {
     }
 
     cl_int err;
-    mem_object_ = clCreateBuffer_wrapper(
+    mem_object_ = xpu::ocl::clCreateBuffer(
             ocl_engine->context(), flags, size, nullptr, &err);
     OCL_CHECK(err);
     return status::success;
@@ -57,7 +57,7 @@ status_t buffer_memory_storage_t::init_allocate(size_t size) {
             = utils::downcast<const xpu::ocl::engine_impl_t *>(engine()->impl())
                       ->context();
     cl_int err;
-    mem_object_ = xpu::ocl::clCreateBuffer_wrapper(
+    mem_object_ = xpu::ocl::clCreateBuffer(
             context, CL_MEM_READ_WRITE, size, nullptr, &err);
     OCL_CHECK(err);
     return status::success;

@@ -211,9 +211,7 @@ struct reg_pools_t {
 // pass changes nothing, which is the fixed point.
 void compute_liveness(const ir_t &ir, std::vector<bitset_t> &live_in);
 
-// Export for testing.
-reg_alloc_result_t DNNL_API allocate_registers(
-        const ir_t &ir, const reg_pools_t &pools);
+reg_alloc_result_t allocate_registers(const ir_t &ir, const reg_pools_t &pools);
 
 } // namespace ir
 } // namespace x64

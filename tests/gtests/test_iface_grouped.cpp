@@ -171,7 +171,7 @@ TEST(iface_grouped_test_t, TestGroupedMDSize) {
     ASSERT_EQ(md.get_size(1), ref_offsets_size);
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(iface_grouped_test_t, TestGroupedMemoryCreation) {
+TEST(iface_grouped_test_t, TestGroupedMemoryCreation) {
     engine eng = get_test_engine();
 
     SKIP_IF(eng.get_kind() == engine::kind::gpu
@@ -211,8 +211,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(iface_grouped_test_t, TestGroupedMemoryCreation) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(
-        iface_grouped_test_t, TestGroupedMemorySetGetDataHandles) {
+TEST(iface_grouped_test_t, TestGroupedMemorySetGetDataHandles) {
     engine eng = get_test_engine();
 
     SKIP_IF(eng.get_kind() == engine::kind::gpu
@@ -601,7 +600,7 @@ TEST(iface_grouped_test_t, TestGroupedWeiStaticSbzp) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(iface_grouped_test_t, TestMaxGroupMHint) {
+TEST(iface_grouped_test_t, TestMaxGroupMHint) {
     engine eng = get_test_engine();
     SKIP_IF(eng.get_kind() == engine::kind::gpu
                     || DNNL_CPU_RUNTIME == DNNL_RUNTIME_SYCL,
@@ -673,7 +672,7 @@ HANDLE_EXCEPTIONS_FOR_TEST(iface_grouped_test_t, TestMaxGroupMHint) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(iface_grouped_test_t, TestBinaryPostOpPDCreation) {
+TEST(iface_grouped_test_t, TestBinaryPostOpPDCreation) {
     engine eng = get_test_engine();
 
     SKIP_IF(eng.get_kind() == engine::kind::gpu
@@ -773,8 +772,7 @@ TEST(iface_grouped_test_t, TestPostOps) {
     }
 }
 
-HANDLE_EXCEPTIONS_FOR_TEST(
-        iface_grouped_test_t, TestBinaryPostOpRejectsMismatchedOffsets) {
+TEST(iface_grouped_test_t, TestBinaryPostOpRejectsMismatchedOffsets) {
     engine eng = get_test_engine();
 
     SKIP_IF(eng.get_kind() == engine::kind::gpu

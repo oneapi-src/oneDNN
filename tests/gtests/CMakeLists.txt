@@ -26,12 +26,10 @@ set(APP_NAME "gtest")
 set(MAIN_SRC_GTEST ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
 list(APPEND MAIN_SRC_GTEST ${TEST_THREAD})
 
-# Windows does not support weak/strong symbols and no guarrantees by the linker
-# for out_of_memory testing to work. Not tested on macOS
+# Memory protection of debug buffers is implemented only with `mprotect`.
 if(UNIX)
     if(DNNL_ENABLE_MEM_DEBUG)
         add_definitions_with_host_compiler(-DDNNL_ENABLE_MEM_DEBUG)
-        list(APPEND MAIN_SRC_GTEST ${CMAKE_CURRENT_SOURCE_DIR}/test_malloc.cpp)
     endif()
 endif()
 
@@ -40,13 +38,6 @@ include_directories_with_host_compiler(${CMAKE_CURRENT_SOURCE_DIR}
                                        ${CMAKE_CURRENT_SOURCE_DIR}/in
                                        ${CMAKE_CURRENT_SOURCE_DIR}/../../src
 )
-
-if(WIN32)
-    # Correct 'jnl' macro/jit issue
-    if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Intel" AND ${CMAKE_CXX_COMPILER_VERSION} LESS 19.1)
-        append(CMAKE_CXX_FLAGS "/Qlong-double")
-    endif()
-endif()
 
 # TODO: enable me!
 file(GLOB PRIM_TEST_CASES_SRC
@@ -95,6 +86,7 @@ file(GLOB PRIM_TEST_CASES_SRC
                               test_lrn.cpp
                               test_prelu.cpp
                               test_group_normalization.cpp
+                              test_isa_compat.cpp
                               )
 
 # Add grouped tests if experimental grouped memory is enabled
@@ -156,16 +148,6 @@ if(DNNL_TARGET_ARCH STREQUAL "X64" AND NOT DNNL_CPU_RUNTIME STREQUAL "NONE")
     endforeach()
 endif()
 
-# Workaround for an Intel compiler bug: stack unwinding does not restore
-# some of the nonvolatile registers with /O2 optimization
-if(WIN32 AND ${CMAKE_CXX_COMPILER_ID} STREQUAL "Intel")
-    set_source_files_properties(
-            test_convolution_eltwise_forward_x8s8f32s32.cpp
-            test_convolution_backward_data_f32.cpp
-            test_convolution_backward_weights_f32.cpp
-            PROPERTIES COMPILE_FLAGS "/O1")
-endif()
-
 # Higher optimization levels cause access violation in _CxxThrowException.
 if(WIN32 AND DNNL_WITH_SYCL)
     set_source_files_properties(
@@ -176,7 +158,7 @@ endif()
 # Tests that don't support '--engine' parameter
 set_source_files_properties(
             test_cross_engine_reorder.cpp
-            test_comparison_operators.cpp
+            test_isa_compat.cpp
             PROPERTIES NO_ENGINE_PARAM true)
 
 function(register_gtest exe src)
@@ -256,7 +238,7 @@ endforeach()
 
 if(NOT DNNL_ENABLE_STACK_CHECKER)
     add_subdirectory(api)
-    add_subdirectory(internals)
+    add_subdirectory(unit)
 
     if(NOT DNNL_CPU_RUNTIME STREQUAL "NONE")
         add_subdirectory(regression)

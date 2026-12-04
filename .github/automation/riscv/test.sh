@@ -266,11 +266,7 @@ run_balanced_ci_tests() {
         [test_inner_product_backward_data]=11
         [test_inner_product_backward_weights]=15
         [test_inner_product_forward]=9
-        [test_internals]=2
-        [test_internals_env_vars_dnnl]=1
-        [test_internals_env_vars_onednn]=1
-        [test_internals_isa_compat]=1
-        [test_internals_sdpa]=3
+        [test_isa_compat]=1
         [test_layer_normalization]=221
         [test_lrn]=904
         [test_matmul]=3
@@ -287,6 +283,14 @@ run_balanced_ci_tests() {
         [test_shuffle]=10
         [test_softmax]=34
         [test_sum]=145
+        [test_unit_common_bcast_strategy]=1
+        [test_unit_common_bfloat16]=1
+        [test_unit_common_comparison_operators]=1
+        [test_unit_common_dnnl_threading]=1
+        [test_unit_common_env_vars_dnnl]=1
+        [test_unit_common_env_vars_onednn]=1
+        [test_unit_common_nibble]=1
+        [test_unit_common_unregistered]=1
     )
 
     mapfile -t weighted_tests < <(

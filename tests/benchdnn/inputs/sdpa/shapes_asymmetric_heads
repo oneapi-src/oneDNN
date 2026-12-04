@@ -1,6 +1,6 @@
 # Asymmetric-head SDPA shapes: Q/K head size (d_qk) != V head size (d_v).
 # These exercise the GPU micro kernel path that decouples the QK and V head
-# sizes (cf. tests/gtests/internals/test_sdpa.cpp AsymmetricHeads suites).
+# sizes.
 # Only d_qk > d_v is covered: the V-side tile of the config chosen for d_qk
 # must be able to hold d_v, so d_v <= d_qk on the supported configs.
 # Format: Q_dims:K_dims:V_dims  (batch x heads x seq x head_dim)

@@ -30,7 +30,7 @@ namespace dnnl {
 class submemory_test_cpp_t
     : public ::testing::TestWithParam<dnnl_engine_kind_t> {};
 
-HANDLE_EXCEPTIONS_FOR_TEST_P(submemory_test_cpp_t, SubmemoryMemoryInteraction) {
+TEST_P(submemory_test_cpp_t, SubmemoryMemoryInteraction) {
 
 #ifdef DNNL_SYCL_HIP
     SKIP_IF(true,
