@@ -302,11 +302,11 @@ private:
     // ANCHOR: DUMMY_PARALLEL.
     tsl::AsyncValueRef<tsl::Chain> done_event_;
 
-    // Current profiling event created lazily in parallel_for() when
-    // verbose_profiling_ is true. Handed to the verbose profiler via
-    // get_event() after enqueue_primitive() returns.
-    // Null when profiling is disabled or get_event() has already consumed
-    // and moved it.
+    // Profiling event shared by every parallel_for() issued since the last
+    // get_event() call. Created lazily by the first such parallel_for() and
+    // moved out by get_event(). oneDNN calls get_event() before dispatching a
+    // primitive to discard leftovers and again after enqueue_primitive()
+    // returns to hand the event to the verbose profiler.
     std::shared_ptr<threadpool_event_t> current_event_;
 
 public:
@@ -320,8 +320,9 @@ public:
     uint64_t get_flags() const override { return ASYNCHRONOUS; }
     void parallel_for(int n, const std::function<void(int, int)> &fn) override {
 
-        // Create a profiling event only when verbose profiling is
-        // enabled and no event is already pending for this primitive.
+        // Start a new profiling event unless one is already pending since the
+        // last get_event() call. Subsequent dispatches join the pending event
+        // so it spans all parallel_for() calls of a primitive.
         if (!current_event_) {
             current_event_ = std::make_shared<threadpool_event_t>();
         }
@@ -338,13 +339,11 @@ public:
         auto parallelize = [this, n, fn, event](tsl::Chain) {
             return xla::cpu::Worker::Parallelize(thread_pool_.get(),
                     thread_pool_->NumThreads(), n, [fn, n, event](size_t i) {
-                if (event) {
-                    event->stamp_start(std::chrono::duration_cast<
-                                       std::chrono::nanoseconds>(
-                            std::chrono::high_resolution_clock::now()
-                                    .time_since_epoch())
-                                               .count());
-                }
+                event->stamp_start(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::high_resolution_clock::now()
+                                        .time_since_epoch())
+                                .count());
                 fn(static_cast<int>(i), n);
             });
         };
@@ -362,11 +361,10 @@ public:
     get_event() override {
         if (!current_event_) return nullptr;
         auto event = std::move(current_event_);
-        current_event_ = nullptr;
 
         // Register the completion callback on the current chain.
         // AndThen fires when done_event_ resolves, i.e., when all jobs
-        // in the most recent parallel_for() have completed.
+        // in every parallel_for() covered by the event have completed.
         done_event_.AndThen([event]() { event->mark_complete(); });
 
         return event;

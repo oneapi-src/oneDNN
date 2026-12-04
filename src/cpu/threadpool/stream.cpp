@@ -43,6 +43,12 @@ void stream_t::before_exec_hook() {
     // Instantiate the per-thread verbose profiler on first use and add a new
     // entry for the incoming primitive.
     if (is_verbose_profiler_enabled()) {
+        // Drop the event left by unprofiled parallel_for() calls, e.g. from
+        // primitives skipped by verbose filters or from parallel regions
+        // outside of oneDNN primitives. This way the event fetched after
+        // dispatch measures only the incoming primitive.
+        if (auto *tp = impl()->get_threadpool()) (void)tp->get_event();
+
         auto &vp = verbose_profiler_.get_or_set(
                 utils::make_unique<verbose_profiler_t>(this));
         vp->update_event_list();
@@ -72,11 +78,11 @@ status_t stream_t::run_verbose_profiler(
         return status::success;
     }
 
-    // Retrieve the completion event for the most recently dispatched
-    // parallel_for(). This must be called after enqueue_primitive() returns
-    // so the event corresponds to the correct dispatch. register_event() is a
-    // no-op for a null event, which is the fallback for threadpools that do
-    // not support profiling.
+    // Retrieve the completion event covering every parallel_for() dispatched
+    // since before_exec_hook() discarded the previous one. This must be
+    // called after enqueue_primitive() returns so the event corresponds to
+    // the correct dispatch. register_event() is a no-op for a null event,
+    // which is the fallback for threadpools that do not support profiling.
     vp->register_event(tp->get_event());
     vp->add_to_pending_primitive_list(start_ms, pd_info, component);
 

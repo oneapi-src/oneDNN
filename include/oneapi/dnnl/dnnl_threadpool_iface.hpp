@@ -84,14 +84,16 @@ struct threadpool_iface {
 
     virtual ~threadpool_iface() = default;
 
-    /// Returns a single completion event for the most recently submitted
-    /// primitive dispatch, or nullptr if profiling is disabled or
-    /// unsupported.
+    /// Returns a completion event covering all parallel_for() calls since the
+    /// previous get_event() call, or nullptr if there were none or profiling
+    /// is unsupported.
     ///
-    /// Implementations should lazily create the event in parallel_for() and
-    /// move it out here, registering an asynchronous completion callback to
-    /// be called once all workers have finished. This ensures exec_time_ms()
-    /// is valid when is_complete() returns `true`.
+    /// Implementations should create the event lazily in parallel_for(),
+    /// share it until the next get_event() call, and move it out here with a
+    /// completion callback so exec_time_ms() is valid once is_complete()
+    /// returns `true`. oneDNN calls get_event() before each primitive dispatch
+    /// to discard events from unprofiled work, and after it to get the
+    /// primitive's event.
     virtual std::shared_ptr<threadpool_event_iface_t> get_event() {
         return nullptr;
     }
