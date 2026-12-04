@@ -187,7 +187,6 @@ status_t ref_grouped_t::execute(const exec_ctx_t &ctx) const {
         arg_list.set(arg_idx++, attr_zps.get_group(DNNL_ARG_WEIGHTS, -1));
     }
 
-    // Post-ops apply to variable M only (grouped dst)
     arg_idx = append_post_ops_to_arg_list(
             ctx, arg_list, arg_idx, pd()->generic_po_, pd()->group_po_dst_md_);
 

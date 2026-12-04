@@ -38,6 +38,7 @@
 //
 // Supported:
 //  f32/f16/bf16
+//  binary post-ops with dense tensors
 // For variable K:
 //  f8 or f4 src and wei with row/col-wise, K-grouped or KxN-grouped (wei)
 //  scales, the K-grouped ones are a grid over total_K
@@ -46,7 +47,7 @@
 //  row/col-wise, K-grouped or KxN-grouped (wei) scales & zero-points
 //  static_sbzp wei scales & zero-points (WOQ)
 //  common wei zero-point (u3 wei), incl. host-side scalar
-//  bias [group_count, 1, N] and post-ops
+//  bias [group_count, 1, N], eltwise and grouped binary post-ops
 __kernel void ref_grouped_gemm_matmul(__global const SRC_DATA_T *src,
         __global const int *src_offsets, __global const WEI_DATA_T *wei,
         __global const int *partner_offsets, __global DST_DATA_T *dst,
@@ -195,7 +196,6 @@ __kernel void ref_grouped_gemm_matmul(__global const SRC_DATA_T *src,
     acc += BIA_TO_REF(bias[group_id * bia_stride_g + n * bia_stride_n]);
 #endif
 
-    // Post-ops apply to variable M only
     POST_OP_DATA_T po_acc = acc;
     POST_OP_DATA_T sum_src = 0;
     APPLY_POST_OPS_SERIAL(po_acc, sum_src, group_id, m_abs, n, 0, 0, 0);
