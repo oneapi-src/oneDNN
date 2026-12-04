@@ -2595,7 +2595,8 @@ void Generator<hw>::gemmDotReduce(const GEMMProblem &problem, const GEMMStrategy
 
     auto C_regsReduced = state.ra.alloc_range(C_layoutReduced.regs());
 
-    bool needSwizzle = (hw > HW::Gen12LP && Tc.isFP());
+    // Xe3p requires aligned src1 regions for integer adds as well.
+    bool needSwizzle = (hw >= HW::Xe3p) || (hw > HW::Gen12LP && Tc.isFP());
     GRFMultirange temps;
 
     if (needSwizzle)

@@ -41,7 +41,10 @@ void eltwise(ngen_generator_t &host, ir::ngen_register_scope_t &scope,
 
     int grf_size = ngen::GRF::bytes(hw);
     int f_size = sizeof(float);
-    int step = 2 * grf_size / f_size;
+    // MX scaling must see exactly one full MX group per call.
+    int step = (func.alg_kind == alg_kind::eltwise_mx_scale)
+            ? inj.mx_group_size
+            : 2 * grf_size / f_size;
 
     auto do_eltwise = [&](const ir::reg_buf_data_t &r, const int count) {
         if (func.alg_kind == alg_kind::eltwise_stochastic_round) {
@@ -55,7 +58,7 @@ void eltwise(ngen_generator_t &host, ir::ngen_register_scope_t &scope,
             const auto &scales_dst = args[2].reg_buf_data();
             inj.compute(ngen::GRFRange(r.base(), count),
                     scales_dst.reg_data().getBase(),
-                    scales_dst.reg_data().getOffset(), func.dst_dt);
+                    scales_dst.reg_data().getByteOffset(), func.dst_dt);
         } else {
             inj.compute(ngen::GRFRange(r.base(), count));
         }

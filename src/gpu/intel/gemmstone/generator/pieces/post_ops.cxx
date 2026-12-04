@@ -656,11 +656,6 @@ void Generator<hw>::gemmApplyMXScale(const GEMMProblem &problem, const GEMMStrat
 
     jmpi(1 | state.flagAP, lSkip);
 
-    int C_grfs[GRF::maxRegs()];
-    int C_ngrf = state.C_regs[0].getLen();
-    for (int r = 0; r < C_ngrf; r++)
-        C_grfs[r] = state.C_regs[0][r].getBase();
-
     auto unrollM = strategy.unroll[LoopM];
     auto unrollN = strategy.unroll[LoopN];
     int n_elems = (unrollN / problem.cqGroupN) * (unrollM / problem.cqGroupM);
@@ -688,7 +683,35 @@ void Generator<hw>::gemmApplyMXScale(const GEMMProblem &problem, const GEMMStrat
     } else
         loadMasks(masks, state.remainders, strategy, state);
 
-    problem.postOps.injectMXScale(this, state.ra, C_grfs, C_ngrf, tmpCScales.sub(hw, 0, ngen::DataType::ub), problem.Tc_ext.ngen(), unrollN);
+    // Gather the full C registers and the scale destination of each MX group. A group of
+    //  cqGroupM f32 values spans cqGroupM / elemsPerGRF registers (e.g. 2 with 64-byte GRFs,
+    //  4 with 32-byte GRFs), which need not be contiguous.
+    const auto &C_layout = state.C_layout;
+    int elemsPerGRF = elementsPerGRF(hw, C_layout.type());
+    if (C_layout.type() != Type::f32 || problem.cqGroupM != 32 || problem.cqGroupM % elemsPerGRF != 0)
+        stub("Unsupported MX C scale group size");
+    int regsPerGroup = problem.cqGroupM / elemsPerGRF;
+
+    int C_grfs[GRF::maxRegs()];
+    Subregister scaleDsts[GRF::maxRegs()];
+    int ngroups = 0;
+    GRFMultirange C_scaleRegs(tmpCScales);
+    for (const auto &block : state.C_scaleLayout) {
+        for (int r = 0; r < block.nr; r++) {
+            for (int c = 0; c < block.nc; c++) {
+                for (int part = 0; part < regsPerGroup; part++) {
+                    int ne = 0;
+                    auto creg = C_layout.find((block.offsetR + r) * problem.cqGroupM + part * elemsPerGRF,
+                                              block.offsetC + c, state.C_regs[0], &ne);
+                    if (creg.getByteOffset() != 0 || ne < elemsPerGRF) stub("Unsupported C layout for MX scales");
+                    C_grfs[regsPerGroup * ngroups + part] = creg.getBase();
+                }
+                scaleDsts[ngroups++] = block.find(Type::f8_e8m0, r, c, C_scaleRegs);
+            }
+        }
+    }
+    problem.postOps.injectMXScale(this, state.ra, C_grfs, regsPerGroup * ngroups, scaleDsts, problem.Tc_ext.ngen());
+
     storeMatrix(tmpCScales, state.C_scaleLayout, state.C_scaleAddrs, strategy, state);
     state.ra.safeRelease(tmpCScales);
     safeReleaseMaskAssignments(masks, state);

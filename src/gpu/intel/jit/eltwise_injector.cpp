@@ -313,27 +313,23 @@ void eltwise_injector_f32_t<ngen_generator_t>::round_compute_fwd(
     h->rnde(simd, r, r);
 }
 
-// Note: since interface can only take a single `GRF`, but block of `32` for MX
-// scaling requires two GRFs, `off` argument is responsible to get a second
-// part of 32-element block.
-// When computing the scale, both `r` and `GRF(off)` (a.k.a. `r_alt`) must be
-// updated or used.
+// Computes the e8m0 scale of one MX group, applies it to the group, and stores
+// it to `scale_dst`. The group holds `mx_group_size` f32 values spread over
+// `mx_group_regs()` full registers listed in `grfs` (2 with 64-byte GRFs, 4
+// with 32-byte GRFs). Each instruction operates on one full register.
 template <typename ngen_generator_t>
-void eltwise_injector_f32_t<ngen_generator_t>::mx_scale_compute_fwd(int simd,
-        const ngen::GRF &r, int off, const ngen::Subregister &seed, int nreg,
-        const ngen::DataType dst_dt, int phase) {
-    assert(simd == 32);
+void eltwise_injector_f32_t<ngen_generator_t>::mx_scale_compute_fwd(
+        const int *grfs, const ngen::Subregister &scale_dst,
+        const ngen::DataType dst_dt) {
     assert(utils::one_of(dst_dt, ngen::DataType::bf8, ngen::DataType::hf8,
             ngen::DataType::e2m1));
 
-    int scale_off = (phase / nreg * 4);
-    int grf_bytes = GRF::bytes(hw());
-    int scale_reg_incr = scale_off / grf_bytes;
-    auto scale_dst = scale_reg_incr ? ngen::GRF(seed.getBase() + scale_reg_incr)
-                                              .ub(scale_off % grf_bytes)
-                                    : seed.ub(scale_off);
+    const int nregs = mx_group_regs();
+    const int simd = GRF::bytes(hw()) / (int)sizeof(float);
+    gpu_assert(nregs >= 1 && nregs * simd == mx_group_size)
+            << "MX group must span whole f32 registers";
 
-    ngen::GRF r_alt(off);
+    auto reg = [&](int i) { return GRF(grfs[i]); };
     auto max = scratch_[0].f();
 
     // Inverse max float within e8m0 range for f8_e2m5, f8_e4m3, f4_e2m1.
@@ -344,20 +340,26 @@ void eltwise_injector_f32_t<ngen_generator_t>::mx_scale_compute_fwd(int simd,
                                               : Immediate::f(inv_fmax_f4_e2m1);
 
     // Handle Inf/NaNs during max selection.
-    h->add(16, r.ud(0)(1), r.ud(0)(1), Immediate::ud(0x80800000));
-    h->add(16, r_alt.ud(0)(1), r_alt.ud(0)(1), Immediate::ud(0x80800000));
+    for (int i = 0; i < nregs; i++)
+        h->add(simd, reg(i).ud(0)(1), reg(i).ud(0)(1),
+                Immediate::ud(0x80800000));
 
-    // Get Max value from group.
-    h->sel(16 | ge, max.f(0)(1), abs(r.f(0)(1)), abs(r_alt.f(0)(1)));
+    // Element-wise max across the group's registers into one register.
+    if (nregs == 1)
+        h->mov(simd, max.f(0)(1), abs(reg(0).f(0)(1)));
+    else
+        h->sel(simd | ge, max.f(0)(1), abs(reg(0).f(0)(1)),
+                abs(reg(1).f(0)(1)));
+    for (int i = 2; i < nregs; i++)
+        h->sel(simd | ge, max.f(0)(1), max.f(0)(1), abs(reg(i).f(0)(1)));
 
     // Revert Inf/NaN offset.
-    h->add(16, r.d(0)(1), r.d(0)(1), Immediate::d(0x7F800000));
-    h->add(16, r_alt.d(0)(1), r_alt.d(0)(1), Immediate::d(0x7F800000));
+    for (int i = 0; i < nregs; i++)
+        h->add(simd, reg(i).d(0)(1), reg(i).d(0)(1), Immediate::d(0x7F800000));
 
-    h->sel(8 | ge, max.ud(0)(1), max.ud(8)(1), max.ud(0)(1));
-    h->sel(4 | ge, max.ud(0)(1), max.ud(4)(1), max.ud(0)(1));
-    h->sel(2 | ge, max.ud(0)(1), max.ud(2)(1), max.ud(0)(1));
-    h->sel(1 | ge, max.ud(0)(1), max.ud(1)(1), max.ud(0)(1));
+    // Reduce the register to a single max value.
+    for (int w = simd / 2; w >= 1; w /= 2)
+        h->sel(w | ge, max.ud(0)(1), max.ud(w)(1), max.ud(0)(1));
 
     h->add(1, max.d(0)(1), max.d(0)(1), Immediate::d(0x7F800000));
 
@@ -372,11 +374,7 @@ void eltwise_injector_f32_t<ngen_generator_t>::mx_scale_compute_fwd(int simd,
     // Invert scale for application.
     h->inv(1, max.f(1), max.f(0));
 
-    // Apply scale to dst.
-    h->mul(16, r, r, max.f(1)(0));
-    h->mul(16, r_alt.f(0)(1), r_alt.f(0)(1), max.f(1)(0));
-
-    // Saturate dst value to fmax and flow instead of overflowing..
+    // Saturate dst value to fmax and flow instead of overflowing.
     float fmax_bf8 = 57344.f, fmax_hf8 = 448.f, fmax_f4_e2m1 = 6.f;
     float flow_bf8 = -57344.f, flow_hf8 = -448.f, flow_f4_e2m1 = -6.f;
     auto fmax = (dst_dt == ngen::DataType::bf8) ? Immediate::f(fmax_bf8)
@@ -385,10 +383,14 @@ void eltwise_injector_f32_t<ngen_generator_t>::mx_scale_compute_fwd(int simd,
     auto flow = (dst_dt == ngen::DataType::bf8) ? Immediate::f(flow_bf8)
             : (dst_dt == ngen::DataType::hf8)   ? Immediate::f(flow_hf8)
                                                 : Immediate::f(flow_f4_e2m1);
-    h->sel(16 | ge, r, r, flow);
-    h->sel(16 | le, r, r, fmax);
-    h->sel(16 | ge, r_alt.f(0)(1), r_alt.f(0)(1), flow);
-    h->sel(16 | le, r_alt.f(0)(1), r_alt.f(0)(1), fmax);
+
+    // Apply scale to dst.
+    for (int i = 0; i < nregs; i++)
+        h->mul(simd, reg(i).f(0)(1), reg(i).f(0)(1), max.f(1)(0));
+    for (int i = 0; i < nregs; i++) {
+        h->sel(simd | ge, reg(i).f(0)(1), reg(i).f(0)(1), flow);
+        h->sel(simd | le, reg(i).f(0)(1), reg(i).f(0)(1), fmax);
+    }
 
     // Store scale value.
     h->shr(1, max.ud(0), max.ud(0), 23);
@@ -958,6 +960,24 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(const int *grfs,
         int ngrf, const int seed, const int off, const ngen::DataType dt) {
     using namespace alg_kind;
 
+    if (alg_ == eltwise_mx_scale) {
+        // Scales are 1-byte e8m0 in memory, but byte-scattered stores carry one
+        // dword per channel, so in registers each group's scale occupies the
+        // low byte of its own 4-byte slot starting at `seed` + `off` (bytes).
+        constexpr int scale_slot_bytes = 4;
+        int nregs = mx_group_regs();
+        gpu_assert(ngrf % nregs == 0);
+        ngen::Subregister scale_dsts[ngen::GRF::maxRegs()];
+        int grf_bytes = GRF::bytes(hw());
+        for (int i = 0; i < ngrf / nregs; i++) {
+            int scale_off = off + scale_slot_bytes * i;
+            scale_dsts[i] = GRF(seed + scale_off / grf_bytes)
+                                    .ub(scale_off % grf_bytes);
+        }
+        compute_mx_scale(grfs, ngrf, scale_dsts, dt);
+        return;
+    }
+
     auto bmax = max_batch_size();
     auto phases = phase_count(alg_);
 
@@ -993,15 +1013,6 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(const int *grfs,
 
                 int simd = nreg * GRF::bytes(hw()) / sizeof(float);
 
-                auto base_t = base;
-                int grf1 = grf0;
-                if (alg_ == eltwise_mx_scale) {
-                    gpu_assert(off > 0 && batch % (2 * off) == 0);
-                    int g_idx = ii / 2;
-                    int lo = idx0 + g_idx + off * (g_idx / off);
-                    base_t = GRF(grfs[lo]).f();
-                    grf1 = grfs[lo + off];
-                }
                 if (is_fwd_) {
                     switch ((int)alg_) {
                         case eltwise_elu:
@@ -1082,10 +1093,6 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(const int *grfs,
                             sround_compute_fwd(simd, base, phase,
                                     GRF(seed).ud(off), dt, ii);
                             break;
-                        case eltwise_mx_scale:
-                            mx_scale_compute_fwd(simd, base_t, grf1,
-                                    GRF(seed).ud(0), nreg, dt, ii);
-                            break;
                         default: assert(!"unsupported eltwise algorithm");
                     }
                 } else {
@@ -1128,6 +1135,17 @@ void eltwise_injector_f32_t<ngen_generator_t>::compute(
         grfs[i] = regs.getBase() + i;
 
     compute(grfs, regs.getLen(), seed, off, dt);
+}
+
+template <typename ngen_generator_t>
+void eltwise_injector_f32_t<ngen_generator_t>::compute_mx_scale(const int *grfs,
+        int ngrf, const ngen::Subregister *scale_dsts,
+        const ngen::DataType dt) {
+    gpu_assert(alg_ == alg_kind::eltwise_mx_scale && is_fwd_);
+    int nregs = mx_group_regs();
+    gpu_assert(ngrf % nregs == 0);
+    for (int i = 0; i < ngrf / nregs; i++)
+        mx_scale_compute_fwd(grfs + i * nregs, scale_dsts[i], dt);
 }
 
 template <typename ngen_generator_t>

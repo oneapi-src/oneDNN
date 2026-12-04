@@ -1792,7 +1792,11 @@ bool Generator<hw>::gemmAccumulateCSetup(GEMMProblem &problem, GEMMStrategy &str
         Cs_strategy.tileR = Cs_strategy.tileC = 0;
         Cs_strategy.dpasw = false;
         Cs_strategy.accessType = gemmstone::AccessType::Scattered;
-        state.C_scaleLayout = RegisterLayout::tryCreate(hw, Type::f8_e8m0,(unrollM / problem.cqGroupM), (unrollN / problem.cqGroupN),  Cs, Cs_strategy, true, true, true);
+        // With M group masking, stores are double-masked via `if`, which cannot enable channels beyond
+        //  the subgroup, so cap block SIMD width to the subgroup size.
+        bool maskM = (strategy.remHandling[LoopM] != RemainderHandling::Ignore) && (unrollM > problem.cqGroupM);
+        state.C_scaleLayout = RegisterLayout::tryCreate(hw, Type::f8_e8m0,(unrollM / problem.cqGroupM), (unrollN / problem.cqGroupN),  Cs, Cs_strategy, true, true, true,
+                                                        AvoidFragment, 0, maskM ? strategy.subgroupSize : 0);
     }
 
     // Grab flag registers now for named barriers. TODO: unlock these.

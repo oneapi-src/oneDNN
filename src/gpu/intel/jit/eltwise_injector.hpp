@@ -74,6 +74,19 @@ struct eltwise_injector_f32_t {
             ngen::DataType = ngen::DataType::invalid);
     void compute(const int *grfs, int ngrf, int seed = -1, int seed_off = 0,
             ngen::DataType = ngen::DataType::invalid);
+    // Number of elements sharing one e8m0 scale in MX quantization.
+    static constexpr int mx_group_size = 32;
+    // Number of full f32 registers spanned by one MX group: 2 with 64-byte
+    // GRFs, 4 with 32-byte GRFs.
+    int mx_group_regs() const {
+        return mx_group_size * (int)sizeof(float) / ngen::GRF::bytes(hw());
+    }
+    // MX scaling: `grfs` holds consecutive tuples of `mx_group_regs()`
+    // registers, each tuple forming one 32-element f32 group. Registers within
+    // a tuple need not be contiguous. The e8m0 scale of group i is stored to
+    // `scale_dsts[i]`.
+    void compute_mx_scale(const int *grfs, int ngrf,
+            const ngen::Subregister *scale_dsts, ngen::DataType dt);
 
 private:
     const alg_kind_t alg_;
@@ -124,9 +137,8 @@ private:
     void sround_compute_fwd(int simd, const ngen::GRF &r, int phase,
             const ngen::Subregister &seed, const ngen::DataType dst_dt,
             int off);
-    void mx_scale_compute_fwd(int simd, const ngen::GRF &r, int phase,
-            const ngen::Subregister &dst_base, int dst_off,
-            const ngen::DataType dst_dt, int off);
+    void mx_scale_compute_fwd(const int *grfs,
+            const ngen::Subregister &scale_dst, const ngen::DataType dst_dt);
     void philox_4x32(
             int simd, const ngen::Subregister &seed, const ngen::GRF &bias);
     void swish_compute_fwd(int simd, const ngen::GRF &r, int phase, int off);
