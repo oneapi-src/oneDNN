@@ -56,6 +56,19 @@ struct ref_grouped_t : public primitive_t {
             is_var_K_ = wei_d.is_grouped_desc();
             VDISPATCH_MATMUL(set_default_formats(), VERBOSE_UNSUPPORTED_TAG);
 
+            // Resolve format_any for dense binary post-ops
+            const auto &po = attr()->post_ops_;
+            for (int i = 0; i < po.len(); ++i) {
+                auto &e = attr_.post_ops_.entry_[i];
+                if (e.is_binary()) {
+                    const memory_desc_wrapper src1_d(e.binary.src1_desc);
+                    if (src1_d.format_any()) {
+                        CHECK(memory_desc_init_by_strides(
+                                e.binary.src1_desc, nullptr));
+                    }
+                }
+            }
+
             return is_var_K_ ? init_var_K(engine) : init_var_M(engine);
         }
 
@@ -101,19 +114,6 @@ struct ref_grouped_t : public primitive_t {
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_MATMUL(platform::has_data_type_support(dst_type),
                     VERBOSE_UNSUPPORTED_DT);
-
-            // Resolve format_any for dense binary post-ops
-            const auto &po = attr()->post_ops_;
-            for (int i = 0; i < po.len(); ++i) {
-                auto &e = attr_.post_ops_.entry_[i];
-                if (e.is_binary()) {
-                    const memory_desc_wrapper src1_d(e.binary.src1_desc);
-                    if (src1_d.format_any()) {
-                        CHECK(memory_desc_init_by_strides(
-                                e.binary.src1_desc, nullptr));
-                    }
-                }
-            }
 
             return status::success;
         }
