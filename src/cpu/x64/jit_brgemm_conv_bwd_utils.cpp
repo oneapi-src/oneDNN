@@ -1689,15 +1689,8 @@ status_t init_jcp(jit_brgemm_conv_conf_t &jcp, cpu_isa_t isa,
                                       || is_superset(jcp.isa, avx2_vnni_2)),
             VERBOSE_ISA_DT_MISMATCH);
 
-    VDISPATCH_CONV_IC(IMPLICATION(is_f32, one_of(isa, avx512_core, avx2)),
-            VERBOSE_ISA_DT_MISMATCH);
-
     VDISPATCH_CONV_IC(
-            IMPLICATION(jcp.is_f32_bf16, one_of(isa, avx512_core, avx2)),
-            VERBOSE_ISA_DT_MISMATCH);
-
-    VDISPATCH_CONV_IC(
-            IMPLICATION(jcp.is_f32_f16, one_of(isa, avx512_core, avx2)),
+            IMPLICATION(jcp.src_dt == f32, one_of(isa, avx512_core, avx2)),
             VERBOSE_ISA_DT_MISMATCH);
 
     jcp.amx_h = 16;

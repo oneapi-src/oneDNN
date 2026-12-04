@@ -496,3 +496,9 @@ mb1ic60ih30oc120oh15kh3sh2ph1
 --dt=f16,bf16 --attr-post-ops=select:f8_e4m3.per_tensor,select:f8_e4m3.per_oc,select:f8_e4m3.common
 mb16ic32ih4oc16oh4kh1ph0
 mb1ic16384ih1oc16oh1kh3ph1
+
+# f32 inputs with bf16 dst on AMX must not dispatch to non-tmm AMX brgemm conv
+--reset
+--dir=FWD_I --dt=f32:f32:bf16 --attr-post-ops=abs+relu:-1
+mb67ic16ih7oc176oh4kh6ph2
+mb67ic16ih7oc176oh7kh1ph0

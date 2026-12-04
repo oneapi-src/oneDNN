@@ -333,6 +333,8 @@ status_t brgemm_convolution_fwd_base_t::pd_t::add_brg_descriptor(dim_t vM,
     brg.with_weights_scale_adjust = jcp_.scale_adjust_factor != 1.0f;
     CHECK(brgemm_desc_set_postops(&brg, attr(), &dst_md_, LDD, jcp_.bia_dt));
     CHECK(brgemm_desc_finalize(&brg));
+    VDISPATCH_CONV_IC(
+            IMPLICATION(is_amx, brg.is_tmm), VERBOSE_ISA_DT_MISMATCH);
 
     jcp_.amx_buf_size_per_thread = nstl::max<dim_t>(
             brg.get_wsp_buffer_size(), jcp_.amx_buf_size_per_thread);
