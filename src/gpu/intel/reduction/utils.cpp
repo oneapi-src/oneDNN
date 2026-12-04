@@ -166,6 +166,8 @@ status_t generate_phases(const memory_desc_t *src, const memory_desc_t *dst,
                 src_blocks, first_reduction_dim, src_blocks.size()));
     }
 
+    if (reduction_blocks.empty()) return status::unimplemented;
+
     // Sequentially create subproblems after a partial reduction
     const dim_t nelems = src_mdw.nelems(true);
     subprbs.emplace_back(nelems, 1, 1);
