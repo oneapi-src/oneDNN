@@ -1089,6 +1089,7 @@ bool is_f64_supported(const engine_t &engine) {
 // be lower and might fit the limit.
 // It the check without `prim_ref` passes, it will run without it.
 // If not, the case will be skipped as it can't be run.
+void get_memory_bytes(check_mem_size_args_t &check_mem_size_args);
 int check_total_size(res_t *res, dnnl_primitive_t prim_ref) {
     // Skip the check if it is disabled.
     if (!mem_check) return OK;
@@ -1171,24 +1172,38 @@ int check_total_size(res_t *res, dnnl_primitive_t prim_ref) {
                 smart_bytes(gpu_max_alloc_capacity).c_str());
     }
 
-    // Note: in theory, `total_size_ref` itself can be smaller for a `prim_ref`
-    // because stock reference uses f32 for estimation and best `prim_ref` tries
-    // requested data types first which can be lower precision data types which
-    // require less memory. However, during the filling both memories - the
-    // original f32 and prim_ref memory are alive - and they might be huge. To
-    // avoid potential overflow at that exact moment, ref sizes are combined.
     size_t total_size_ref = check_mem_size_args.total_size_ref;
     // Note: `prim_ref` can require extra memory buffer for comparison to
     // convert output to `abx` format.
     size_t total_size_compare = check_mem_size_args.total_size_compare;
+    // Extra memory alive only while prim_ref memories are filled: the f32
+    // `abx` copies of prim_ref inputs being converted from.
+    size_t prim_ref_fill_extra_size = 0;
     if (prim_ref) {
         // Collect memory sizes of prim_ref.
         check_mem_size_args_t prim_ref_mem_size_args;
         collect_mem_size(prim_ref_mem_size_args, query_pd(prim_ref), DIR_UNDEF,
                 /* need_skip = */ false);
-        // Add prim_ref reference size number.
-        total_size_ref += std::accumulate(prim_ref_mem_size_args.sizes.begin(),
-                prim_ref_mem_size_args.sizes.end(), 0ULL);
+        const size_t prim_ref_size
+                = std::accumulate(prim_ref_mem_size_args.sizes.begin(),
+                        prim_ref_mem_size_args.sizes.end(), 0ULL);
+        // prim_ref memories replace the f32 reference ones argument by
+        // argument (see `update_ref_mem_map_from_prim`), so the steady state
+        // is the prim_ref size (including its scratchpad) plus the f32
+        // reference memories it doesn't replace, not the two combined.
+        const size_t replaced_ref_size = prim_ref_mem_size_args.total_size_ref;
+        const size_t not_replaced_ref_size = total_size_ref > replaced_ref_size
+                ? total_size_ref - replaced_ref_size
+                : 0;
+        total_size_ref = prim_ref_size + not_replaced_ref_size;
+
+        // During the filling, the f32 `abx` input memory and its prim_ref
+        // counterpart are both alive. Take the inputs-only f32 size of
+        // prim_ref arguments as an upper bound for that extra memory.
+        check_mem_size_args_t prim_ref_in_size_args(query_pd(prim_ref),
+                /* want_input = */ true, DIR_UNDEF, /* base_prb = */ nullptr);
+        get_memory_bytes(prim_ref_in_size_args);
+        prim_ref_fill_extra_size = prim_ref_in_size_args.total_size_ref;
         // Update compare size number. It's twice of original memory since both
         // tensors expected to be of the same size.
         const auto const_pd = query_pd(prim_ref);
@@ -1212,6 +1227,9 @@ int check_total_size(res_t *res, dnnl_primitive_t prim_ref) {
             total_size_compare *= 2;
         }
     }
+    // The fill-time extra memory and the compare buffer never coexist: the
+    // former is released before execution, the latter appears at comparison.
+    total_size_compare = MAX2(total_size_compare, prim_ref_fill_extra_size);
 
     size_t total_size_cpu = total_size_ref + total_size_compare
             + check_mem_size_args.total_size_mapped
