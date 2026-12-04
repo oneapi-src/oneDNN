@@ -184,15 +184,14 @@ public:
     dnnl::graph::tensor make_graph_tensor(
             const deserialized_lt_t &lt, res_t *res) const;
 
+    int fill_mem_with_data(const dnn_mem_t &mem, res_t *res);
+
     const dnn_mem_t &get_mem() const { return mem_; }
 
     void map_mem() { mem_.map(); }
     void unmap_mem() { mem_.unmap(); }
 
 private:
-    int fill_mem_with_data(
-            const dnn_mem_t &mem, const dnnl::engine &eng, res_t *res);
-
     dnn_mem_t mem_;
     std::shared_ptr<void> buffer_;
     dnnl::memory::dims graph_dims_;
