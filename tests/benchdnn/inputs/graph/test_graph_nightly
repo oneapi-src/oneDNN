@@ -1,0 +1,15 @@
+--batch=test_graph_ci
+
+--batch=op/harness_f32_nightly
+--batch=op/harness_f16_nightly
+--batch=op/harness_bf16_nightly
+
+--batch=pattern/harness_f32_nightly
+--batch=pattern/harness_f16_nightly
+--batch=pattern/harness_bf16_nightly
+--batch=pattern/harness_int8_nightly
+--batch=pattern/harness_f8_nightly
+
+--batch=complex_fusion/harness_mha_nightly
+--batch=complex_fusion/harness_mlp_nightly
+--batch=complex_fusion/harness_bmb_nightly

@@ -1,1 +1,24 @@
+# Convolution
 --reset --dt=f16 --case=pattern/f32/conv_post_ops_fusion.json
+
+# MatMul
+
+# Eltwise ops
+
+# Binary ops
+
+# BatchNorm
+
+# LayerNorm
+
+# Pooling
+
+# SoftMax
+
+# Reduction
+
+# Conversion
+
+# Interpolate
+
+# Concat

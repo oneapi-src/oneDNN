@@ -1,11 +1,15 @@
+--batch=test_graph_smoke
+
 --batch=op/harness_f32_ci
 --batch=op/harness_f16_ci
 --batch=op/harness_bf16_ci
+
 --batch=pattern/harness_f32_ci
 --batch=pattern/harness_f16_ci
 --batch=pattern/harness_bf16_ci
 --batch=pattern/harness_int8_ci
 --batch=pattern/harness_f8_ci
+
 --batch=complex_fusion/harness_mha_ci
 --batch=complex_fusion/harness_mlp_ci
 --batch=complex_fusion/harness_bmb_ci
