@@ -376,7 +376,7 @@ INSTANTIATE_TEST_SUITE_P(SupportedStrategies, bcast_strategy_test_t,
                 std::make_tuple(memory::dims {1, 2}, memory::dims {1, 2},
                         impl::broadcasting_strategy_t::no_broadcast),
                 std::make_tuple(memory::dims {2, 2}, memory::dims {2, 1},
-                        impl::broadcasting_strategy_t::per_mb_spatial),
+                        impl::broadcasting_strategy_t::per_mb),
                 // 1d cases
                 std::make_tuple(memory::dims {2}, memory::dims {1},
                         impl::broadcasting_strategy_t::scalar),

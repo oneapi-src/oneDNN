@@ -87,6 +87,7 @@ bool is_per_w_bcast(const std::bitset<DNNL_MAX_NDIMS> mask,
 // but only if corresponding output dimensions are also equal to 1.
 bool is_channel_bcast(const std::bitset<DNNL_MAX_NDIMS> mask,
         const memory_desc_wrapper &dst_d) {
+    if (dst_d.ndims() < 3) return false;
     for (size_t d = 0; d < static_cast<size_t>(dst_d.ndims()); ++d) {
         if (d == 1 && !mask.test(1)) return false;
         if (d != 1 && mask.test(d) && dst_d.dims()[d] != 1) return false;
