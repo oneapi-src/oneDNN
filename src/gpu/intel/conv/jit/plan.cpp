@@ -143,6 +143,11 @@ void bind_kernel_grid(
     }
 }
 
+// Forward source view: tensor dimensions are (mb, g, ic, id, ih, iw), see
+// init_fwd(). The iw-split fast path (init_nomask_load) relies on this.
+constexpr dim_idx_t fwd_src_ntdims = 6;
+constexpr dim_idx_t fwd_src_iw_tidx = 5;
+
 void init_fwd(const config_t &cfg_, gemm_schedule_t &gemm_schedule,
         view_t &src_view, view_t &wei_view, view_t &dst_view) {
     auto &prb_ = cfg_.prb();
@@ -195,7 +200,7 @@ void init_fwd(const config_t &cfg_, gemm_schedule_t &gemm_schedule,
     if (check_ow) ow_mask = (x >= 0) & (x < prb_.ow);
 
     // Source.
-    src_view = view_t({mb, g, ic, od, oh, ow, kd, kh, kw}, 6);
+    src_view = view_t({mb, g, ic, od, oh, ow, kd, kh, kw}, fwd_src_ntdims);
     src_view.set_vdim(mb, prb_.mb);
     src_view.set_vdim(g, prb_.g);
     src_view.set_vdim(ic, prb_.ic);
@@ -210,7 +215,8 @@ void init_fwd(const config_t &cfg_, gemm_schedule_t &gemm_schedule,
     src_view.set_tdim(2, ic);
     src_view.set_tdim(3, od * prb_.sd - prb_.pd + kd * (1 + prb_.dd), id_mask);
     src_view.set_tdim(4, oh * prb_.sh - prb_.ph + kh * (1 + prb_.dh), ih_mask);
-    src_view.set_tdim(5, ow * prb_.sw - prb_.pw + kw * (1 + prb_.dw), iw_mask);
+    src_view.set_tdim(fwd_src_iw_tidx,
+            ow * prb_.sw - prb_.pw + kw * (1 + prb_.dw), iw_mask);
     src_view.set_tlayout(src_layout);
     src_view.set_tmasks(cfg_.padded_dims().get().to_string_map());
 
@@ -828,6 +834,8 @@ bool x2r_plan_t::can_split(abc_kind_t abc, int factor) const {
     auto &idx = layout.blocks().back().idx;
     if (reorder && !has_outer_block(reorder.src, factor, idx)) return false;
     if (!load.can_split(factor)) return false;
+    auto &load_nm = (is_a ? a_load_nomask : b_load_nomask);
+    if (load_nm && !load_nm.can_split(factor)) return false;
     if (!x_reduce.can_split(factor)) return false;
     return true;
 }
@@ -839,21 +847,45 @@ void x2r_plan_t::set_split(abc_kind_t abc, int factor) {
     a_reorder.set_split(1);
     b_load.set_split(1);
     b_reorder.set_split(1);
+    if (a_load_nomask) a_load_nomask.set_split(1);
+    if (b_load_nomask) b_load_nomask.set_split(1);
     x_reduce.set_split(1);
     split_abc = abc;
     split_factor = factor;
     switch (abc) {
         case abc_kind_t::a:
             a_load.set_split(factor);
+            if (a_load_nomask) a_load_nomask.set_split(factor);
             a_reorder.set_split(factor);
             break;
         case abc_kind_t::b:
             b_load.set_split(factor);
+            if (b_load_nomask) b_load_nomask.set_split(factor);
             b_reorder.set_split(factor);
             x_reduce.set_split(factor);
             break;
         default: break;
     }
+}
+
+int x2r_plan_t::load_header_regs(
+        abc_kind_t abc, bool with_headers, bool reuse_headers) const {
+    bool is_a = (abc == abc_kind_t::a);
+    auto &load = (is_a ? a_load : b_load);
+    auto &load_nm = (is_a ? a_load_nomask : b_load_nomask);
+    int ret = load.estimate_regs(
+            /*with_buffer=*/false, with_headers, reuse_headers);
+    if (load_nm) {
+        // The no-mask load shares the register buffer with the main load, so
+        // only its headers are counted. With header reuse, the headers of the
+        // two exclusive branches share registers. Otherwise every header
+        // buffer is lifted out of the compute loop (see lift_alloc()) and
+        // both sets are live at the same time.
+        int nm_regs = load_nm.estimate_regs(
+                /*with_buffer=*/false, with_headers, reuse_headers);
+        ret = reuse_headers ? std::max(ret, nm_regs) : ret + nm_regs;
+    }
+    return ret;
 }
 
 int x2r_plan_t::estimate_regs(bool reuse_headers) const {
@@ -864,8 +896,10 @@ int x2r_plan_t::estimate_regs(bool reuse_headers) const {
     int ret = 0;
     ret += utils::div_up(a_size, grf_size());
     ret += utils::div_up(b_size, grf_size());
-    ret += a_load.estimate_regs(/*with_buffer=*/false, reuse_headers);
-    ret += b_load.estimate_regs(/*with_buffer=*/false, reuse_headers);
+    ret += load_header_regs(abc_kind_t::a, reuse_headers,
+            /*reuse_headers=*/false);
+    ret += load_header_regs(abc_kind_t::b, reuse_headers,
+            /*reuse_headers=*/false);
     ret += x_reduce.estimate_regs();
     ret += a_reorder.estimate_regs();
     ret += b_reorder.estimate_regs();
@@ -876,6 +910,14 @@ std::string x2r_plan_t::str() const {
     ostringstream_t oss;
     oss << a_load.str("a_load") << std::endl;
     oss << b_load.str("b_load") << std::endl;
+    if (a_load_nomask) {
+        oss << a_load_nomask.str("a_load_nomask") << std::endl;
+        oss << "a_nomask_cond: " << a_nomask_cond << std::endl;
+    }
+    if (b_load_nomask) {
+        oss << b_load_nomask.str("b_load_nomask") << std::endl;
+        oss << "b_nomask_cond: " << b_nomask_cond << std::endl;
+    }
     if (x_reduce) oss << x_reduce.str("x_reduce") << std::endl;
     if (a_reorder) oss << a_reorder.str("a_reorder") << std::endl;
     if (b_reorder) oss << b_reorder.str("b_reorder") << std::endl;
@@ -1174,11 +1216,11 @@ grf_usage_t plan_t::grf_usage() const {
     gmem_load_regs += prefetch.b_prefetch.estimate_regs(
             /*with_buffer=*/false, with_headers, reuse_headers);
     if (!use_a_slm)
-        gmem_load_regs += x2r.a_load.estimate_regs(
-                /*with_buffer=*/false, with_headers, reuse_headers);
+        gmem_load_regs += x2r.load_header_regs(
+                abc_kind_t::a, with_headers, reuse_headers);
     if (!use_b_slm)
-        gmem_load_regs += x2r.b_load.estimate_regs(
-                /*with_buffer=*/false, with_headers, reuse_headers);
+        gmem_load_regs += x2r.load_header_regs(
+                abc_kind_t::b, with_headers, reuse_headers);
     gmem_load_regs += gmem_load_buf_regs;
 
     int slm_store_regs = 0;
@@ -1203,8 +1245,10 @@ grf_usage_t plan_t::grf_usage() const {
 
     int reused_header_regs = 0;
     if (reuse_headers) {
-        for (auto *sp : {&prefetch.a_prefetch, &prefetch.b_prefetch,
-                     &x2r.a_load, &x2r.b_load}) {
+        for (auto *sp :
+                {&prefetch.a_prefetch, &prefetch.b_prefetch, &x2r.a_load,
+                        &x2r.b_load, &x2r.a_load_nomask, &x2r.b_load_nomask}) {
+            if (!*sp) continue;
             reused_header_regs = std::max(
                     reused_header_regs, sp->estimate_regs(false, true, true));
         }
@@ -2341,9 +2385,63 @@ private:
         return plan_status_t::success;
     }
 
+    // Forward convolution: the source column mask (0 <= x < IW with
+    // x = ow * SW - PW + kw * (1 + DW)) can be false only for threads whose
+    // tile touches the left/right border. The per-pixel mask prevents fusing
+    // the pixel loads into block messages, so create an additional load plan
+    // without the column mask. It is used at run time when the thread-uniform
+    // condition x_lo >= 0 && x_hi < IW holds for the whole thread tile (see
+    // build_x2r_x() in ir_builder.cpp).
+    void init_nomask_load(abc_kind_t abc, const view_t &load_view,
+            const send_params_t &params, const send_plan_t &load,
+            send_plan_t &load_nomask, expr_t &nomask_cond) const {
+        load_nomask = send_plan_t();
+        nomask_cond = expr_t();
+        if (!prb_.is_fwd) return;
+        // Enabled by default; DEV_MODE builds can disable it with
+        // conv_iw_split=0 for A/B comparisons.
+        if (!gpu_utils::dev_getenv("conv_iw_split", 1)) return;
+        auto src_abc = prb_.ab_swap_transpose ? abc_kind_t::b : abc_kind_t::a;
+        if (abc != src_abc) return;
+        const dim_idx_t iw_tidx = fwd_src_iw_tidx;
+        if (load_view.ntdims() != fwd_src_ntdims
+                || !load_view.has_tmask(iw_tidx))
+            return;
+
+        auto &tdim = load_view.tdim(iw_tidx);
+        expr_t x_lo = tdim.expr();
+        int64_t span = 0;
+        for (dim_idx_t j = 0; j < tdim.nvargs(); j++) {
+            auto vidx = tdim.vidx(j);
+            auto stride = tdim.vstride(j);
+            // Require monotonic increasing known strides.
+            if (!stride.is_fixed() || int64_t(stride) < 0) return;
+            span += int64_t(stride) * (load_view.vdims()[vidx] - 1);
+            x_lo = substitute(
+                    x_lo, load_view.vvar(vidx), load_view.vstart()[vidx]);
+        }
+        // A single-column tile has a thread-uniform iw mask already, so
+        // there is nothing to fuse. Moreover, the scalar condition would be
+        // identical to the per-lane send mask and get merged with it by
+        // hoist_send_masks/CSE into a vector condition, which the simplifier
+        // cannot flip for the else branch.
+        if (span == 0) return;
+        auto cond = (x_lo >= 0) & (x_lo + into<int>(span) < prb_.iw);
+
+        auto nm_view = load_view.with_tdim_mask(iw_tidx, expr_t());
+        auto nm_load = create_send_plan(cfg_.options(), nm_view, params);
+        if (!nm_load) return;
+        if (nm_load.reg_layout() != load.reg_layout()) return;
+        // Both loads write to the same register buffer, sized for load.
+        if (nm_load.reg_buf_size() > load.reg_buf_size()) return;
+        load_nomask = std::move(nm_load);
+        nomask_cond = cond;
+    }
+
     plan_status_t init_x_g2r_plan(abc_kind_t abc, bool has_x_slm,
             const view_t &tg_view, const tile_coord_t &thr_tile_coord,
             const tile_coord_t &abs_thr_tile_coord, send_plan_t &load,
+            send_plan_t &load_nomask, expr_t &nomask_cond,
             reorder_plan_t &reorder, layout_t &layout,
             reduce_mask_t reduce_mask = reduce_mask_t(),
             reduce_plan_t *reduce = nullptr,
@@ -2360,6 +2458,9 @@ private:
                 gemm_schedule_,
                 /*allow_2d_load=*/true);
         load = create_send_plan(cfg_.options(), load_view, params);
+        if (!direct_view)
+            init_nomask_load(
+                    abc, load_view, params, load, load_nomask, nomask_cond);
 
         auto reg_layout = load.reg_layout();
         if (direct_view) {
@@ -2517,15 +2618,15 @@ private:
         PLAN_CHECK(init_x_g2r_plan(abc_kind_t::a, slm.has_a(),
                 gemm_schedule_.a_tg_view(), gemm_schedule_.a_thr_tile_coord(),
                 gemm_schedule_.a_thr_tile_coord(/*is_relative=*/false),
-                plan.a_load, plan.a_reorder, plan.a_layout,
-                reduce_mask(cfg_, abc_kind_t::a), &plan.x_reduce,
-                &plan.x_reduce_tile_coord));
+                plan.a_load, plan.a_load_nomask, plan.a_nomask_cond,
+                plan.a_reorder, plan.a_layout, reduce_mask(cfg_, abc_kind_t::a),
+                &plan.x_reduce, &plan.x_reduce_tile_coord));
         PLAN_CHECK(init_x_g2r_plan(abc_kind_t::b, slm.has_b(),
                 gemm_schedule_.b_tg_view(), gemm_schedule_.b_thr_tile_coord(),
                 gemm_schedule_.b_thr_tile_coord(/*is_relative=*/false),
-                plan.b_load, plan.b_reorder, plan.b_layout,
-                reduce_mask(cfg_, abc_kind_t::b), &plan.x_reduce,
-                &plan.x_reduce_tile_coord));
+                plan.b_load, plan.b_load_nomask, plan.b_nomask_cond,
+                plan.b_reorder, plan.b_layout, reduce_mask(cfg_, abc_kind_t::b),
+                &plan.x_reduce, &plan.x_reduce_tile_coord));
         PLAN_CHECK(verify_2d());
         PLAN_CHECK(fixup_k_blocks_order(plan.a_layout, plan.b_layout));
         return plan_status_t::success;

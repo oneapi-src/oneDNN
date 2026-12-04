@@ -362,10 +362,12 @@ private:
         auto bx_buf = plan_.slm.has_b() ? buf_mgr_.get("b_slm") : bp_buf_;
         stmt_t g2r_load_stmt;
         stmt_t s2r_load_stmt;
-        build_x2r_x("a", ax_buf, subtile_idx, x2r.a_load, x2r.x_reduce,
-                x2r.a_reorder, x2r.a_buf_size(), g2r_load_stmt, s2r_load_stmt);
-        build_x2r_x("b", bx_buf, subtile_idx, x2r.b_load, x2r.x_reduce,
-                x2r.b_reorder, x2r.b_buf_size(), g2r_load_stmt, s2r_load_stmt);
+        build_x2r_x("a", ax_buf, subtile_idx, x2r.a_load, x2r.a_load_nomask,
+                x2r.a_nomask_cond, x2r.x_reduce, x2r.a_reorder,
+                x2r.a_buf_size(), g2r_load_stmt, s2r_load_stmt);
+        build_x2r_x("b", bx_buf, subtile_idx, x2r.b_load, x2r.b_load_nomask,
+                x2r.b_nomask_cond, x2r.x_reduce, x2r.b_reorder,
+                x2r.b_buf_size(), g2r_load_stmt, s2r_load_stmt);
         g2r_load_stmt = stmt_group_t::make(
                 stmt_label_t::g2r_load(subtile_idx), g2r_load_stmt);
         s2r_load_stmt = stmt_group_t::make(
@@ -466,6 +468,7 @@ private:
 
     void build_x2r_x(const std::string &prefix, const expr_t &x_buf,
             int subtile_idx, const send_plan_t &x2r_load,
+            const send_plan_t &x2r_load_nomask, const expr_t &nomask_cond,
             const reduce_plan_t &x2r_reduce, const reorder_plan_t &x2r_reorder,
             int buf_size, stmt_t &g2r_load_stmt, stmt_t &s2r_load_stmt) {
         if (subtile_idx > 0 && x2r_load.split_factor() == 1) return;
@@ -483,6 +486,11 @@ private:
             pattern = load_t::make(dsl::type_t::u32(),
                     buf_mgr_.get("zp_src", plan_.zp.load_reg_buf_size()), 0);
         auto load = x2r_load.create_stmt(x_buf, load_buf, subtile_idx, pattern);
+        if (x2r_load_nomask) {
+            auto load_nomask = x2r_load_nomask.create_stmt(
+                    x_buf, load_buf, subtile_idx, pattern);
+            load = if_t::make(nomask_cond, load_nomask, load);
+        }
         auto reduce_buf = x2r_reduce
                 ? buf_mgr_.get("x_reduce", into<int>(x2r_reduce.dst_buf_size()))
                 : expr_t();

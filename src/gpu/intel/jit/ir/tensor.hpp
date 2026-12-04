@@ -774,6 +774,15 @@ public:
 
     view_t create_sub_view(const tile_t &tile, const coord_t &coord) const;
 
+    // Returns a copy of the view with the mask of the given tensor dimension
+    // replaced (pass an empty expression to drop the mask).
+    view_t with_tdim_mask(dim_idx_t tidx, const expr_t &mask) const {
+        gpu_assert(tidx < ntdims());
+        auto ret = *this;
+        ret.tdims_[tidx].set_mask(mask);
+        return ret;
+    }
+
     view_t create_sub_view(const tile_coord_t &tile_coord) const {
         return create_sub_view(tile_coord.tile, tile_coord.coord);
     }

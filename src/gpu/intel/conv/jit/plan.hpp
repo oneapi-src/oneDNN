@@ -133,6 +133,13 @@ struct prefetch_plan_t : public base_plan_t {
 struct x2r_plan_t : public base_plan_t {
     send_plan_t a_load;
     send_plan_t b_load;
+    // Optional variants of a_load/b_load without the source column (iw) mask.
+    // They are valid only when the corresponding *_nomask_cond holds (the
+    // thread tile is fully inside the source columns), see init_nomask_load().
+    send_plan_t a_load_nomask;
+    send_plan_t b_load_nomask;
+    expr_t a_nomask_cond;
+    expr_t b_nomask_cond;
     tile_coord_t x_reduce_tile_coord = tile_coord_t::invalid();
     reduce_plan_t x_reduce;
     reorder_plan_t a_reorder;
@@ -162,6 +169,10 @@ struct x2r_plan_t : public base_plan_t {
         return utils::rnd_up(b_size, grf_size());
     }
 
+    // Header registers of the A/B load, accounting for the optional no-mask
+    // variant.
+    int load_header_regs(
+            abc_kind_t abc, bool with_headers, bool reuse_headers) const;
     int estimate_regs(bool reuse_headers) const;
     std::string str() const;
 
