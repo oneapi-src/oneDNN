@@ -247,14 +247,15 @@ dnnl_status_t init_pd(init_pd_args_t &init_pd_args) {
         }
     }
 
-    // Binary post-op masks for a grouped dst are over its 3D dims {G, M, N}
+    // Binary post-op masks of grouped matmul are over the 3D dst dims
+    // {G, M, N}, the dst is grouped for variable M and dense for variable K
     attr_args_t attr_args;
-    const bool grouped_dst = prb->sparse_options.is_grouped(DNNL_ARG_DST);
+    const bool grouped = prb->sparse_options.is_grouped(DNNL_ARG_SRC);
     const dnnl_dims_t grouped_dst_dims
             = {prb->sparse_options.get_group_count(), prb->m, prb->n};
-    DNN_SAFE_STATUS(attr_args.prepare_post_ops_mds(prb->attr,
-            grouped_dst ? 3 : prb->ndims,
-            grouped_dst ? grouped_dst_dims : prb->dst_dims.data()));
+    DNN_SAFE_STATUS(
+            attr_args.prepare_post_ops_mds(prb->attr, grouped ? 3 : prb->ndims,
+                    grouped ? grouped_dst_dims : prb->dst_dims.data()));
 
     const auto overload_quant_mask = [&](policy_t policy, int arg) {
         // Overload PER_OC/PER_OCIC mask definition for batched cases.
