@@ -168,6 +168,11 @@ void grouped_matmul_example(engine::kind engine_kind) {
                 eng, src_md, weights_md, dst_md, matmul_attr);
         matmul_prim = matmul(matmul_pd);
     } catch (error &e) {
+        if (e.status == dnnl_data_type_not_supported)
+            throw example_allows_unimplemented {
+                    "The f8 data types are not supported on this "
+                    "platform.\n"
+                    "Please refer to the developer guide for details."};
         if (e.status == dnnl_unimplemented)
             throw example_allows_unimplemented {
                     "No f8 implementation is available for this platform.\n"

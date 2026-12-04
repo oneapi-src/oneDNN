@@ -351,6 +351,11 @@ void perform_matmul_with_f8_quantization(engine::kind engine_kind,
         matmul::primitive_desc(
                 eng, src_f8_md, weights_f8_md, dst_md, matmul_attr);
     } catch (error &e) {
+        if (e.status == dnnl_data_type_not_supported)
+            throw example_allows_unimplemented {
+                    "The f8 data types are not supported on this "
+                    "platform.\n"
+                    "Please refer to the developer guide for details."};
         if (e.status == dnnl_unimplemented)
             throw example_allows_unimplemented {
                     "No f8 matmul implementation is available for this "

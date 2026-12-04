@@ -118,6 +118,11 @@ matmul::primitive_desc matmul_pd_create(
     try {
         return matmul::primitive_desc(eng, a_md, b_md, c_md, attr);
     } catch (error &e) {
+        if (e.status == dnnl_data_type_not_supported)
+            throw example_allows_unimplemented {
+                    "The mxfp8 data types are not supported on this "
+                    "platform.\n"
+                    "Please refer to the developer guide for details."};
         if (e.status == dnnl_unimplemented)
             throw example_allows_unimplemented {
                     "No mxfp8 matmul implementation is available for this "

@@ -47,12 +47,15 @@ struct ref_lrn_fwd_t : public primitive_t {
 
             const data_type_t d_type = src_md()->data_type;
             VDISPATCH_LRN(is_fwd(), VERBOSE_BAD_PROPKIND);
+            VDISPATCH_LRN_SC(platform::has_data_type_support(d_type),
+                    VERBOSE_UNSUPPORTED_DT);
+            VDISPATCH_LRN_SC(
+                    platform::has_data_type_support(dst_md()->data_type),
+                    VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_LRN(utils::one_of(d_type, f32, bf16, f16),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_LRN(
                     d_type == dst_md()->data_type, VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_LRN(platform::has_data_type_support(d_type),
-                    VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_LRN(
                     attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
             VDISPATCH_LRN(
@@ -104,12 +107,18 @@ struct ref_lrn_bwd_t : public primitive_t {
 
             const data_type_t d_type = src_md()->data_type;
             VDISPATCH_LRN(!is_fwd(), VERBOSE_BAD_PROPKIND);
+            VDISPATCH_LRN_SC(platform::has_data_type_support(d_type),
+                    VERBOSE_UNSUPPORTED_DT);
+            VDISPATCH_LRN_SC(
+                    platform::has_data_type_support(diff_src_md()->data_type),
+                    VERBOSE_UNSUPPORTED_DT);
+            VDISPATCH_LRN_SC(
+                    platform::has_data_type_support(diff_dst_md()->data_type),
+                    VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_LRN(utils::one_of(d_type, f32, bf16, f16),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_LRN(utils::everyone_is(d_type, diff_src_md()->data_type,
                                   diff_dst_md()->data_type),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_LRN(platform::has_data_type_support(d_type),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_LRN(
                     attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);

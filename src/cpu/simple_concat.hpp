@@ -42,7 +42,8 @@ struct simple_concat_t : public primitive_t {
             const data_type_t dt = src_mds_[0].data_type;
             VDISPATCH_CONCAT(utils::one_of(dt, f32, u8, s8, s32, bf16, f16),
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONCAT(platform::has_data_type_support(dt),
+            VDISPATCH_CONCAT(
+                    platform::has_data_type_support(dt) == status::success,
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_CONCAT(
                     attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);

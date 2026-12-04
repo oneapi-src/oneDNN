@@ -51,9 +51,11 @@ struct simple_sum_t : public primitive_t {
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_SUM(utils::one_of(dst_dt, src_dt, f32),
                     VERBOSE_INCONSISTENT_DT, "src", "dst");
-            VDISPATCH_SUM(platform::has_data_type_support(src_dt),
+            VDISPATCH_SUM(
+                    platform::has_data_type_support(src_dt) == status::success,
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_SUM(platform::has_data_type_support(dst_dt),
+            VDISPATCH_SUM(
+                    platform::has_data_type_support(dst_dt) == status::success,
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_SUM(cpu_sum_pd_t::init(engine) == status::success,
                     VERBOSE_BAD_ENGINE_KIND);

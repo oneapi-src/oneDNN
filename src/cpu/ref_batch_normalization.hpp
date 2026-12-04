@@ -43,15 +43,22 @@ struct ref_batch_normalization_fwd_t : public primitive_t {
             using namespace data_type;
             const data_type_t d_type = src_md()->data_type;
             VDISPATCH_BNORM(is_fwd(), VERBOSE_BAD_PROPKIND);
+            VDISPATCH_BNORM_SC(platform::has_data_type_support(d_type),
+                    VERBOSE_UNSUPPORTED_DT);
+            VDISPATCH_BNORM_SC(
+                    platform::has_data_type_support(dst_md()->data_type),
+                    VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(utils::one_of(d_type, f32, bf16, f16, s8),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(
                     d_type == dst_md()->data_type, VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(platform::has_data_type_support(d_type),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(IMPLICATION(is_training(),
-                                    platform::has_training_support(d_type)),
-                    VERBOSE_UNSUPPORTED_DT);
+            if (is_training()) {
+                // Training is not implemented for integer data types.
+                VDISPATCH_BNORM(
+                        !types::is_integral_dt(d_type), VERBOSE_UNSUPPORTED_DT);
+                VDISPATCH_BNORM_SC(platform::has_training_support(d_type),
+                        VERBOSE_UNSUPPORTED_DT);
+            }
             VDISPATCH_BNORM(check_scale_shift_data_type(),
                     VERBOSE_UNSUPPORTED_FEATURE,
                     "unsupported scale or shift data type");
@@ -100,14 +107,20 @@ struct ref_batch_normalization_bwd_t : public primitive_t {
             const data_type_t d_type = src_md()->data_type;
 
             VDISPATCH_BNORM(!is_fwd(), VERBOSE_BAD_PROPKIND);
+            VDISPATCH_BNORM_SC(platform::has_data_type_support(d_type),
+                    VERBOSE_UNSUPPORTED_DT);
+            VDISPATCH_BNORM_SC(
+                    platform::has_data_type_support(diff_dst_md()->data_type),
+                    VERBOSE_UNSUPPORTED_DT);
+            VDISPATCH_BNORM_SC(
+                    platform::has_data_type_support(diff_src_md()->data_type),
+                    VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(utils::one_of(d_type, f32, bf16, f16),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(utils::everyone_is(d_type, diff_dst_md()->data_type,
                                     diff_src_md()->data_type),
                     VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(platform::has_data_type_support(d_type),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_BNORM(platform::has_training_support(d_type),
+            VDISPATCH_BNORM_SC(platform::has_training_support(d_type),
                     VERBOSE_UNSUPPORTED_DT);
             VDISPATCH_BNORM(check_scale_shift_data_type(),
                     VERBOSE_UNSUPPORTED_FEATURE,
