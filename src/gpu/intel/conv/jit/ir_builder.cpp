@@ -127,12 +127,16 @@ private:
         auto &base = (is_var(buf) ? buf : buf.as<ptr_t>().base);
         dim_t off = (is_var(buf) ? 0 : to_cpp<dim_t>(buf.as<ptr_t>().off));
         auto it = buf_sizes_.find(base);
+#ifdef NDEBUG
+        if ((it == buf_sizes_.end()) || (off + size > it->second))
+            gpu_except_not_implemented();
+#else
         gpu_assert(it != buf_sizes_.end())
                 << "Can't find allocation for buffer: " << buf;
-        int buf_size = it->second;
-        gpu_assert(off + size <= buf_size)
+        gpu_assert(off + size <= it->second)
                 << "Invalid access:\n    " << obj << "\n    Buffer " << base
-                << " has size: " << buf_size;
+                << " has size: " << it->second;
+#endif
     }
 
     object_map_t<expr_t, int> buf_sizes_;
@@ -772,9 +776,7 @@ void builder_t::build() {
     stmt_ = inject_bank_conflict_attribute(stmt_, ir_ctx);
     stmt_ = stmt_group_t::make(stmt_label_t::kernel(), stmt_);
 
-#if !defined(NDEBUG) || defined(DNNL_DEV_MODE)
     verify_buffer_access(stmt_, ir_ctx);
-#endif
 
     gpu_debug() << "Convolution kernel body:\n" << stmt_;
     ir::trace_perf();
