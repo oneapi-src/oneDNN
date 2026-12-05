@@ -513,7 +513,14 @@ void maybe_set_plain_weights(const config_t &cfg, bool src_dst_axb,
     auto &prb = cfg.prb();
     // For XeHPC+ with nhwc activations always use hwio weights for
     // consistency for user-facing layouts.
-    if (cfg.hw() >= ngen::HW::XeHPC && src_dst_axb) {
+    // Skip small-ic convolutions when weights layout is left to the
+    // library: they rely on blocked OhwIXoYi weights (see
+    // maybe_fixup_1st_conv_wei_tag) and are several times slower with plain
+    // weights, e.g. int8 ic=16 with a blocked dst that is byte-identical to
+    // nhwc (aBcd32b with oc=32). Explicit plain user weights keep plain
+    // compute weights to avoid an extra reorder.
+    if (cfg.hw() >= ngen::HW::XeHPC && src_dst_axb
+            && !(is_small_ic(prb) && user_wei_req.empty())) {
         bool channels_ok = (prb.ic % 16 == 0 && prb.oc % 16 == 0);
         if (prb.g == 1 && channels_ok) {
             // Use plain compute layout for weights, normally they are
