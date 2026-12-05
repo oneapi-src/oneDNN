@@ -241,6 +241,7 @@ private:
     bool operator!=(const matmul_amx_blocking_params_macro_t &other) const;
     bool operator<(const matmul_amx_blocking_params_macro_t &other) const;
     bool skip_extendable_k() const;
+    void pad_k_blk_to_granularity();
     bool b_transform_fits_in_l2() const;
 
     void init_copy_characteristics(

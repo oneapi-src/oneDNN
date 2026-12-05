@@ -197,18 +197,19 @@ bool matmul_amx_blocking_params_macro_t::maybe_small_dims_heuristics(
         best_blocking.brgemm_batch_size_ = 1;
         best_blocking.need_buf_c_ = false;
         best_blocking.need_buf_a_ = best_blocking.use_buffer_a;
+        best_blocking.use_fused_copy_a_ = false;
 
         // extendable_k requires A to be contiguous along K (LDA == K).
         best_blocking.extendable_k_ = bgmmc.K % best_blocking.wei_k_blk != 0
                 && !best_blocking.skip_extendable_k()
                 && best_blocking.get_actual_lda() == bgmmc.K;
+        best_blocking.pad_k_blk_to_granularity();
 
         best_blocking.is_a_nt_ = true;
         best_blocking.is_b_nt = true;
         best_blocking.set_nt_ = true;
         best_blocking.need_prefetch_a_ = false;
         best_blocking.need_prefetch_b_ = false;
-        best_blocking.use_fused_copy_a_ = false;
         best_blocking.efficiency_score_ = 1;
         best_blocking.current_lda_ = best_blocking.get_actual_lda();
     };
@@ -1244,6 +1245,7 @@ bool matmul_amx_blocking_params_macro_t::set_blocking_parameters(
         // the extended K, corrupting the result.
         extendable_k_ = K % wei_k_blk != 0 && !skip_extendable_k()
                 && !use_fused_copy_a_ && get_actual_lda() == K;
+        pad_k_blk_to_granularity();
 
     } else {
         is_a_nt_ = true;
@@ -1273,6 +1275,7 @@ bool matmul_amx_blocking_params_macro_t::set_blocking_parameters(
         // extendable_k requires A to be contiguous along K.
         extendable_k_ = K % wei_k_blk != 0 && !skip_extendable_k()
                 && get_actual_lda() == K;
+        pad_k_blk_to_granularity();
     }
 
     brgemm_batch_size_ = 1;
@@ -1287,12 +1290,23 @@ bool matmul_amx_blocking_params_macro_t::set_blocking_parameters(
 
     // Need a temp C buffer if a BRGEMM creates partial results
     need_buf_c_
-            = (nthr_k_ != 1) || (k_blk_ != K && (with_sum || acc_dt != dst_dt));
+            = (nthr_k_ != 1) || (k_blk_ < K && (with_sum || acc_dt != dst_dt));
 
     efficiency_score_ = calculate_blocking_scores();
 
     return true;
 }
+
+// Without extendable_k or fused copy A the AMX brgemm cannot read a K tail
+// that is not a multiple of the VNNI granularity, so the tail goes through
+// copy A, which zero-pads it, and the K block is rounded up to match.
+void matmul_amx_blocking_params_macro_t::pad_k_blk_to_granularity() {
+    if (extendable_k_ || use_fused_copy_a_) return;
+    if (K % required_k_granularity == 0) return;
+    need_buf_a_ = true;
+    k_blk_ = rnd_up(k_blk_, required_k_granularity);
+}
+
 bool matmul_amx_blocking_params_macro_t::skip_extendable_k() const {
 
     auto skip_for_k_blk = [&](size_t k_to_check) {
