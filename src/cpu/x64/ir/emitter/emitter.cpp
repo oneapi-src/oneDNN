@@ -332,9 +332,15 @@ void emit(backend_t &be, const ir_t &ir, const reg_alloc_result_t &alloc,
                 const int base_phys = args.base_ptr == vreg_t::none
                         ? -1
                         : gpr_use(args.base_ptr).getIdx();
+                std::vector<int> preloaded_rhs_phys;
+                preloaded_rhs_phys.reserve(args.preloaded_rhs.size());
+                for (vreg_t v : args.preloaded_rhs) {
+                    preloaded_rhs_phys.push_back(
+                            v == vreg_t::none ? -1 : vec_use(v));
+                }
                 JIT_ASSERT(postops && "inject_postops: missing injector");
-                postops->inject(
-                        acc_phys, base_phys, args.out_byte_off, args.n_elems);
+                postops->inject(acc_phys, base_phys, args.out_byte_off,
+                        args.n_elems, preloaded_rhs_phys);
                 for (size_t a = 0; a < args.acc.size(); a++)
                     if (spilled(args.acc[a]))
                         spill_store(args.acc[a], acc_phys[a]);

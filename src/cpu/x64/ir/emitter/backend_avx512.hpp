@@ -136,7 +136,7 @@ struct avx512_backend_t {
     }
 
     // Load one element and replicate it across `dst`. A bf16 or f16 element is
-    // widened to f32.
+    // widened to f32. An s32, s8, or u8 element is converted to f32.
     void vload_bcast(int d, int base, dim_t disp, data_type_t mem_dt,
             data_type_t reg_dt) {
         const auto addr = gen().ptr[Xbyak::Reg64(base) + (int)disp];
@@ -148,6 +148,17 @@ struct avx512_backend_t {
         } else if (mem_dt == data_type::f16 && reg_dt == data_type::f32) {
             gen().vpbroadcastw(Xbyak::Ymm(d), addr);
             gen().vcvtph2ps(Xbyak::Zmm(d), Xbyak::Ymm(d));
+        } else if (mem_dt == data_type::s32 && reg_dt == data_type::f32) {
+            gen().vpbroadcastd(Xbyak::Zmm(d), addr);
+            gen().vcvtdq2ps(Xbyak::Zmm(d), Xbyak::Zmm(d));
+        } else if (mem_dt == data_type::s8 && reg_dt == data_type::f32) {
+            gen().vpbroadcastb(Xbyak::Xmm(d), addr);
+            gen().vpmovsxbd(Xbyak::Zmm(d), Xbyak::Xmm(d));
+            gen().vcvtdq2ps(Xbyak::Zmm(d), Xbyak::Zmm(d));
+        } else if (mem_dt == data_type::u8 && reg_dt == data_type::f32) {
+            gen().vpbroadcastb(Xbyak::Xmm(d), addr);
+            gen().vpmovzxbd(Xbyak::Zmm(d), Xbyak::Xmm(d));
+            gen().vcvtdq2ps(Xbyak::Zmm(d), Xbyak::Zmm(d));
         } else {
             JIT_ASSERT(!"vload_bcast: dtype not implemented");
         }

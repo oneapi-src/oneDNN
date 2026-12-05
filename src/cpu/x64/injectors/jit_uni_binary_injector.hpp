@@ -44,7 +44,7 @@ using dnnl::impl::cpu::binary_injector_utils::get_src1_desc;
 using dnnl::impl::cpu::binary_injector_utils::get_src2_desc;
 using dnnl::impl::cpu::binary_injector_utils::prepare_binary_args;
 
-bcast_set_t get_all_strategies_supported_by_injector();
+bcast_set_t DNNL_API get_all_strategies_supported_by_injector();
 
 bool binary_args_broadcast_supported(const post_ops_t &post_ops,
         const memory_desc_wrapper &dst_d,
@@ -67,6 +67,17 @@ bool any_binary_postop_rhs_per_w_broadcast(const post_ops_t &post_ops,
 void expand_binary_args_per_w(const post_ops_t &post_ops,
         std::vector<const void *> &post_ops_binary_rhs_arg_vec,
         uint8_t *expanded_rhs, const std::vector<dim_t> &expanded_elems_len);
+
+/*
+ * Returns one entry for each right-hand-side argument of `post_ops`, indexed
+ * by `rhs_arg_idx`. The entry is the data type of the argument if its post-op
+ * can take it through `rhs_arg_dynamic_params_t::preloaded_rhs` in a vmm that
+ * holds it as f32 in all lanes, `data_type::undef` otherwise. An injector
+ * created with `use_exact_tail_scalar_bcast` takes none of them.
+ */
+std::vector<data_type_t> get_preloadable_rhs_arg_dts(const post_ops_t &post_ops,
+        const memory_desc_wrapper &dst_d,
+        const bcast_set_t &supported_strategy_set);
 
 /*
  * Represents params related to all binary post-ops right-hand side arguments
@@ -234,7 +245,8 @@ using preloaded_rhs_t = std::map<int, int>;
  * runtime (based on the value from reg_tail_size or opmask) or based on given
  * integer.
  * @param preloaded_rhs - scalar RHS values already held in vmms, as returned by
- * jit_uni_postops_injector_t::preload_scalar_vector_range. The injector uses
+ * jit_uni_postops_injector_t::preload_scalar_vector_range or loaded by the host
+ * for the arguments get_preloadable_rhs_arg_dts() lists. The injector uses
  * these registers instead of reading the RHS from memory.
  */
 

@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <algorithm>
 #include <cassert>
 
 #include "common/memory_desc_wrapper.hpp"
@@ -32,6 +33,12 @@ using injector_t = injector::jit_uni_postops_injector_t<Vmm>;
 
 namespace {
 
+// Without an exact tail, the injector applies a scalar right-hand side to every
+// element of an accumulator, even past the tail of a partial one. So
+// `preload_inject_postops_rhs()` can load each argument once for all
+// operations.
+constexpr bool use_exact_tail_scalar_bcast = false;
+
 // Create an injector and return it type-erased. The ISA it generates for comes
 // from the host generator.
 template <typename Vmm>
@@ -47,7 +54,52 @@ injector_t<Vmm> *cast2tgt(void *injector) {
     return static_cast<injector_t<Vmm> *>(injector);
 }
 
+// Returns true if `phys` is empty or has one entry for each argument of a chain
+// with the argument types `dts` (`get_preloadable_rhs_arg_dts()`), with a
+// register only where `dts` holds a type. `preload_inject_postops_rhs()`
+// returns such a list.
+bool matches_preloadable_rhs(
+        const std::vector<int> &phys, const std::vector<data_type_t> &dts) {
+    if (phys.empty()) return true;
+    if (phys.size() != dts.size()) return false;
+    for (size_t i = 0; i < phys.size(); i++) {
+        if (phys[i] >= 0 && dts[i] == data_type::undef) return false;
+    }
+    return true;
+}
+
 } // namespace
+
+std::vector<vreg_t> preload_inject_postops_rhs(
+        ir_t &ir, const postops_config_t &cfg, int max_regs) {
+    static_assert(!use_exact_tail_scalar_bcast,
+            "an exact tail makes the injector read every argument itself");
+    assert(cfg.post_ops && cfg.dst_md);
+
+    const std::vector<data_type_t> dts
+            = binary_injector::get_preloadable_rhs_arg_dts(*cfg.post_ops,
+                    memory_desc_wrapper(*cfg.dst_md), cfg.bcast_set);
+    const bool any_preloadable = std::any_of(dts.begin(), dts.end(),
+            [](data_type_t dt) { return dt != data_type::undef; });
+    if (max_regs <= 0 || !any_preloadable) return {};
+
+    // The argument array holds a pointer to each argument.
+    const vreg_t args = ir.new_gpr();
+    ir.load_param(args, cfg.rhs_arg_offset);
+
+    std::vector<vreg_t> rhs(dts.size(), vreg_t::none);
+    int n_loaded = 0;
+    for (size_t i = 0; i < dts.size() && n_loaded < max_regs; i++) {
+        if (dts[i] == data_type::undef) continue;
+
+        const vreg_t ptr = ir.new_gpr();
+        ir.load(ptr, args, (dim_t)(i * sizeof(const void *)));
+        rhs[i] = ir.new_vec(data_type::f32);
+        ir.vload_bcast(rhs[i], ptr, 0, dts[i]);
+        n_loaded++;
+    }
+    return rhs;
+}
 
 postops_injector_t::postops_injector_t(jit_generator_t &gen, cpu_isa_t isa,
         const post_ops_t &post_ops, const memory_desc_t &dst_md,
@@ -70,7 +122,6 @@ postops_injector_t::postops_injector_t(jit_generator_t &gen, cpu_isa_t isa,
     // The injector preserves the state of the gpr and vec registers it borrows.
     static constexpr bool preserve_gpr = true;
     static constexpr bool preserve_vmm = true;
-    static constexpr bool use_exact_tail_scalar_bcast = false;
 
     const size_t rhs_dt_helper_vmm_idx = 0;
 
@@ -106,6 +157,8 @@ postops_injector_t::postops_injector_t(jit_generator_t &gen, cpu_isa_t isa,
     // reads the previous destination value through those same arguments.
     needs_rhs_args_ = post_ops.find(primitive_kind::binary) != -1
             || post_ops.find(primitive_kind::prelu) != -1 || with_sum_;
+    preloadable_rhs_arg_dts_ = binary_injector::get_preloadable_rhs_arg_dts(
+            post_ops, dst_d, bcast_set);
 }
 
 void postops_injector_t::init(jit_generator_t &gen) const {
@@ -122,14 +175,22 @@ void postops_injector_t::init(jit_generator_t &gen) const {
 }
 
 void postops_injector_t::inject(const std::vector<int> &acc_phys, int base_phys,
-        const std::vector<dim_t> &out_byte_off, int n_elems) {
+        const std::vector<dim_t> &out_byte_off, int n_elems,
+        const std::vector<int> &preloaded_rhs_phys) {
+    // The binary injector uses each register of `preloaded_rhs_phys` for the
+    // argument at its position, even where that argument has to be read from
+    // memory.
+    JIT_ASSERT(matches_preloadable_rhs(
+                       preloaded_rhs_phys, preloadable_rhs_arg_dts_)
+            && "inject_postops: preloaded arguments do not match the chain");
+
     injector_utils::vmm_index_set_t vmm_idxs;
     for (int idx : acc_phys)
         vmm_idxs.insert(idx);
 
     if (!needs_rhs_args_) {
         // Chains without a binary, prelu or sum post-op have nothing to address
-        // relative to the destination.
+        // relative to the destination and no right-hand-side argument.
         if (is_zmm_)
             cast2tgt<Xbyak::Zmm>(injector_.get())
                     ->compute_vector_range(vmm_idxs);
@@ -154,6 +215,13 @@ void postops_injector_t::inject(const std::vector<int> &acc_phys, int base_phys,
         rhs_args.vmm_idx_to_out_elem_off_val.emplace(
                 acc_phys[i], (size_t)out_byte_off[i]);
         if (is_tail) rhs_args.vmm_tail_idx_.emplace(acc_phys[i]);
+    }
+
+    // The injector reads the arguments `preload_inject_postops_rhs()` loaded
+    // from their registers, keyed by their position in the argument array.
+    for (size_t i = 0; i < preloaded_rhs_phys.size(); i++) {
+        if (preloaded_rhs_phys[i] >= 0)
+            rhs_args.preloaded_rhs.emplace((int)i, preloaded_rhs_phys[i]);
     }
 
     if (is_zmm_)

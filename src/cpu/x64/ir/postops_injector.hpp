@@ -29,6 +29,11 @@
 //      per `inject_postops` operation.
 //   3. Call `maybe_prepare_table()` once after the postamble.
 //
+// While the IR is built, `preload_inject_postops_rhs()` loads up to `max_regs`
+// of the right-hand-side arguments the injector can take in registers. The
+// builder passes them to the `inject_postops` operations that follow, so each
+// operation reads them instead of loading them again.
+//
 // ISA handling:
 // - The vector width (Ymm or Zmm) is chosen from the `isa`. The width-specific
 //   injector is stored type-erased, so IR-based kernels do not need to be
@@ -60,6 +65,8 @@
 #include "common/broadcast_strategy.hpp"
 #include "common/c_types_map.hpp"
 #include "cpu/x64/cpu_isa_traits.hpp"
+#include "cpu/x64/injectors/jit_uni_binary_injector.hpp"
+#include "cpu/x64/ir/ir.hpp"
 #include "cpu/x64/jit_generator.hpp"
 
 namespace dnnl {
@@ -67,6 +74,40 @@ namespace impl {
 namespace cpu {
 namespace x64 {
 namespace ir {
+
+// The kernel-specific inputs of the post-ops injector (see
+// `postops_injector_t`). `generate_kernel()` supplies the rest.
+//
+//   post_ops       - attribute post-ops chain to apply, or null when the IR has
+//                    no `inject_postops` operation
+//   dst_md         - destination memory descriptor (used by binary post-ops)
+//   bcast_set      - broadcasting strategies the binary injector may pick for
+//                    a right-hand-side argument. Defaults to every strategy
+//                    the injector supports
+//   rhs_arg_offset - byte offset in the kernel argument struct of the binary
+//                    right-hand-side argument pointer array
+//   dst_orig_off   - byte offset in the kernel argument struct of the
+//                    destination origin pointer
+struct postops_config_t {
+    const post_ops_t *post_ops = nullptr;
+    const memory_desc_t *dst_md = nullptr;
+    bcast_set_t bcast_set
+            = binary_injector::get_all_strategies_supported_by_injector();
+    int rhs_arg_offset = 0;
+    dim_t dst_orig_off = 0;
+};
+
+// Loads the first `max_regs` right-hand-side arguments of the post-ops of `cfg`
+// that the injector can take in registers, each as f32 in every element.
+// Returns one register for each argument, in the order of the argument array,
+// `none` for an argument the injector reads from memory itself. Empty when the
+// injector reads all of them.
+//
+// Each register is an operand of every `inject_postops` operation that reads
+// it. An operation needs all its operands in registers at once, so the caller
+// sets `max_regs` to the registers those operations leave.
+DNNL_API std::vector<vreg_t> preload_inject_postops_rhs(
+        ir_t &ir, const postops_config_t &cfg, int max_regs);
 
 // Interfaces marked with DNNL_API are exported for testing purposes only.
 struct postops_injector_t {
@@ -112,9 +153,13 @@ struct postops_injector_t {
     // value from it. `base_phys` is -1 for a chain that needs neither.
     // `n_elems` is the number of valid leading elements in each accumulator:
     // `tail_elems` for a partially filled accumulator, the vector length
-    // otherwise.
+    // otherwise. `preloaded_rhs_phys` holds the physical vec register of each
+    // right-hand-side argument `preload_inject_postops_rhs()` loaded, in the
+    // order of the argument array, -1 for one the injector reads from memory.
+    // It is empty or matches the list that function returns for this chain.
     void DNNL_API inject(const std::vector<int> &acc_phys, int base_phys,
-            const std::vector<dim_t> &out_byte_off, int n_elems);
+            const std::vector<dim_t> &out_byte_off, int n_elems,
+            const std::vector<int> &preloaded_rhs_phys);
 
     // Emit the post-ops constant table. Call once, after the postamble. Only
     // eltwise and sum post-ops have a table, so this is a no-op without one.
@@ -133,6 +178,9 @@ private:
     // and prelu to reach their right-hand-side argument, sum to read the
     // previous destination value.
     bool needs_rhs_args_ = false;
+    // Data type of each right-hand-side argument the injector can take in a
+    // register, `undef` for the others (`get_preloadable_rhs_arg_dts()`).
+    std::vector<data_type_t> preloadable_rhs_arg_dts_;
     // Number of right-hand-side elements a tail load reads.
     int tail_elems_ = 0;
     // AVX-512 opmask holding the `tail_elems_` pattern, written by `init()`.

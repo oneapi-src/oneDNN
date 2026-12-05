@@ -307,17 +307,22 @@ struct vreg_info_t {
 // `acc` list. Each `inject_postops` op stores only its index into that table in
 // `imm`.
 //
-//   acc          - accumulators transformed in place by the post-ops
-//   base_ptr     - gpr holding the output base pointer, used by binary post-ops
-//                  to address their right-hand-side argument
-//   out_byte_off - output byte offset of each accumulator from `base_ptr`,
-//                  parallel to `acc`. Locates each accumulator in the
-//                  destination tensor so binary post-ops address the matching
-//                  right-hand-side slice
-//   n_elems      - number of valid leading elements in each accumulator, the
-//                  same for all of them. It ranges from 1 (a scalar) to the
-//                  vector length (a full register). Binary and sum post-ops
-//                  read no right-hand-side or destination element past it
+//   acc           - accumulators transformed in place by the post-ops
+//   base_ptr      - gpr holding the output base pointer, used by binary
+//                   post-ops to address their right-hand-side argument
+//   out_byte_off  - output byte offset of each accumulator from `base_ptr`,
+//                   parallel to `acc`. Locates each accumulator in the
+//                   destination tensor so binary post-ops address the
+//                   matching right-hand-side slice
+//   n_elems       - number of valid leading elements in each accumulator, the
+//                   same for all of them. It ranges from 1 (a scalar) to the
+//                   vector length (a full register). Binary and sum post-ops
+//                   read no right-hand-side or destination element past it
+//   preloaded_rhs - right-hand-side arguments of binary post-ops already in
+//                   registers (`preload_inject_postops_rhs()`), one for each
+//                   argument in the order of the argument array, `none` for
+//                   one the injector reads from memory. Empty when it reads
+//                   all of them
 //
 // `base_ptr` and `out_byte_off` are unused by an eltwise-only chain.
 struct inject_postops_args_t {
@@ -325,6 +330,7 @@ struct inject_postops_args_t {
     vreg_t base_ptr = vreg_t::none;
     std::vector<dim_t> out_byte_off;
     int n_elems = 0;
+    std::vector<vreg_t> preloaded_rhs;
 };
 
 // An `ir_t` is the operation list plus, for each virtual register, its info
@@ -422,10 +428,12 @@ struct DNNL_API ir_t {
 
     // post-ops
     // Apply post-ops to `acc` in place. `base_ptr` and `out_byte_off` describe
-    // where each accumulator lands in the output, and `n_elems` how many of its
-    // leading elements are valid (see `inject_postops_args_t`).
+    // where each accumulator lands in the output, `n_elems` how many of its
+    // leading elements are valid, and `preloaded_rhs` which right-hand-side
+    // arguments are already in registers (see `inject_postops_args_t`).
     void inject_postops(const std::vector<vreg_t> &acc, vreg_t base_ptr,
-            const std::vector<dim_t> &out_byte_off, int n_elems);
+            const std::vector<dim_t> &out_byte_off, int n_elems,
+            const std::vector<vreg_t> &preloaded_rhs = {});
 
     // control flow
     // Pass the returned op index to `loop_end` to close the loop.

@@ -413,6 +413,37 @@ static bool is_arithmetic_alg(alg_kind_t alg) {
             alg_kind::binary_max);
 }
 
+// Checks if `post_op` can take its right-hand side from a vmm that holds it as
+// f32 in all lanes (`rhs_arg_dynamic_params_t::preloaded_rhs`).
+static bool can_take_preloaded_rhs(const post_ops_t::entry_t &post_op,
+        const memory_desc_wrapper &dst_d,
+        const bcast_set_t &supported_strategy_set) {
+    if (!post_op.is_binary() || post_op.is_binary_with_ternary_op())
+        return false;
+    if (!is_arithmetic_alg(post_op.binary.alg)) return false;
+    const auto src1_desc = get_src1_desc(post_op, dst_d);
+    return get_rhs_arg_broadcasting_strategy(
+                   src1_desc, dst_d, supported_strategy_set)
+            == broadcasting_strategy_t::scalar;
+}
+
+std::vector<data_type_t> get_preloadable_rhs_arg_dts(const post_ops_t &post_ops,
+        const memory_desc_wrapper &dst_d,
+        const bcast_set_t &supported_strategy_set) {
+    std::vector<data_type_t> dts;
+    for (const auto &post_op : post_ops.entry_) {
+        if (!post_op.is_like_binary()) continue;
+        dts.push_back(
+                can_take_preloaded_rhs(post_op, dst_d, supported_strategy_set)
+                        ? get_src1_desc(post_op, dst_d).data_type
+                        : data_type::undef);
+        // The second input of a ternary post-op.
+        if (post_op.is_binary_with_ternary_op())
+            dts.push_back(data_type::undef);
+    }
+    return dts;
+}
+
 template <typename Vmm>
 int jit_uni_binary_injector_t<Vmm>::adjust_temp_vmm_hint(int user_hint,
         const injector_utils::vmm_index_set_t &vmm_idxs,
@@ -561,7 +592,9 @@ void jit_uni_binary_injector_t<Vmm>::compute_vector_range_impl(
 
     const auto preloaded_rhs = rhs_arg_params.preloaded_rhs.find(rhs_arg_idx);
     if (preloaded_rhs != rhs_arg_params.preloaded_rhs.cend()) {
-        assert(is_scalar_rhs_preloadable(post_op)
+        assert((can_take_preloaded_rhs(post_op, rhs_arg_static_params_.dst_d,
+                        supported_strategy_set_)
+                       && !rhs_arg_static_params_.use_exact_tail_scalar_bcast)
                 || is_per_oc_rhs_preloadable(post_op));
         const Vmm rhs_vmm(preloaded_rhs->second);
         assert(vmm_idxs.count(rhs_vmm.getIdx()) == 0);
@@ -3674,19 +3707,14 @@ void jit_uni_binary_injector_t<Vmm>::compute_vector(int idx, int rhs_arg_idx,
 template <typename Vmm>
 bool jit_uni_binary_injector_t<Vmm>::is_scalar_rhs_preloadable(
         const dnnl_post_ops::entry_t &post_op) const {
-    if (!post_op.is_binary() || post_op.is_binary_with_ternary_op())
+    const auto &dst_d = rhs_arg_static_params_.dst_d;
+    if (!can_take_preloaded_rhs(post_op, dst_d, supported_strategy_set_))
         return false;
-    if (!is_arithmetic_alg(post_op.binary.alg)) return false;
     // An exact tail zeroes the scalar in masked lanes, so it can't be shared.
     if (rhs_arg_static_params_.use_exact_tail_scalar_bcast) return false;
 
-    const auto &dst_d = rhs_arg_static_params_.dst_d;
-    const auto src1_desc = get_src1_desc(post_op, dst_d);
-    if (get_rhs_arg_broadcasting_strategy(
-                src1_desc, dst_d, supported_strategy_set_)
-            != broadcasting_strategy_t::scalar)
-        return false;
-    const auto rhs_dt = src1_desc.data_type;
+    // The data types `preload_scalar_rhs()` loads.
+    const auto rhs_dt = get_src1_desc(post_op, dst_d).data_type;
     return utils::one_of(rhs_dt, data_type::f32, data_type::s32, data_type::s8,
                    data_type::u8, data_type::bf16)
             && is_data_supported(isa_, rhs_dt);

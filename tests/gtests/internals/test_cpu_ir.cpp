@@ -631,8 +631,8 @@ TEST(IRBuilderTests, RejectsMalformedControlFlow) {
 // its variable-length operands in a side table and keeps only the table index,
 // so the test checks that the side table holds exactly what the builder was
 // given. def_use must report each accumulator as read and written in place, and
-// the base pointer as read, or liveness across the injected post-ops would be
-// wrong.
+// the base pointer and each right-hand-side argument in a register as read, or
+// liveness across the injected post-ops would be wrong.
 TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
     ir_t ir;
 
@@ -645,12 +645,14 @@ TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
         acc[r] = ir.new_vec(data_type::f32);
         ir.vzero(acc[r]);
     }
+    const vreg_t rhs = ir.new_vec(data_type::f32);
 
     std::vector<dim_t> out_byte_off(n);
     for (int r = 0; r < n; r++)
         out_byte_off[r] = r * (dim_t)sizeof(float);
 
-    ir.inject_postops(acc, base, out_byte_off, /*n_elems=*/1);
+    ir.inject_postops(
+            acc, base, out_byte_off, /*n_elems=*/1, /*preloaded_rhs=*/ {rhs});
 
     const int idx = find_op(ir, op_kind_t::inject_postops);
     ASSERT_NE(idx, -1);
@@ -663,9 +665,10 @@ TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
     EXPECT_EQ(args.base_ptr, base);
     EXPECT_EQ(args.out_byte_off, out_byte_off);
     EXPECT_EQ(args.n_elems, 1);
+    EXPECT_EQ(args.preloaded_rhs, std::vector<vreg_t> {rhs});
 
     // def_use reports every accumulator as read and written, and the base
-    // pointer as read.
+    // pointer and the argument as read.
     std::vector<int> defs, uses;
     ir.def_use(ir.ops()[idx], defs, uses);
 
@@ -676,6 +679,7 @@ TEST(IRBuilderTests, InjectPostopsRecordsArgsAndDefUse) {
                 << "acc " << r << " not read";
     }
     EXPECT_NE(std::find(uses.begin(), uses.end(), (int)base), uses.end());
+    EXPECT_NE(std::find(uses.begin(), uses.end(), (int)rhs), uses.end());
 }
 
 // Register config tests
@@ -1503,27 +1507,33 @@ struct binary_args_t {
 };
 
 // Validates the binary post-op path end to end. It computes n independent dot
-// products, adds a per-element right-hand-side through the JIT post-ops
-// injector, and checks each result against a reference. This exercises the
-// inject_postops op, the postops_injector_t driver, and the injector's
-// destination-relative right-hand-side addressing with a one-element
-// (scalar accumulator) tail load.
-TEST(IntegrationTests, BinaryPostOpAddsPerElementRhs) {
+// products, adds a per-element right-hand side and multiplies by a scalar one
+// through the JIT post-ops injector, and checks each result against a
+// reference. This exercises the inject_postops op, the postops_injector_t
+// driver, the injector's destination-relative right-hand-side addressing with
+// a one-element (scalar accumulator) tail load, and a right-hand side the
+// injector takes from a register (`preload_inject_postops_rhs()`).
+TEST(IntegrationTests, BinaryPostOpsAddPerElementAndMultiplyByScalarRhs) {
     SKIP_IF_NO_AVX2();
 
     constexpr int n = 4;
 
-    // Destination and right-hand-side share the same n x 1 shape, which selects
-    // the injector's no-broadcast (per-element) strategy. The descriptors and
-    // post-ops are built with the public API, then handed to the injector as the
-    // internal types it takes.
+    // Destination and the right-hand side of the addition share the same n x 1
+    // shape, which selects the injector's no-broadcast (per-element) strategy.
+    // The 1 x 1 right-hand side of the multiplication is a scalar, which the
+    // injector can take in a register. It is s8, so the load converts it to
+    // f32, as the injector expects. The descriptors and post-ops are built with
+    // the public API, then handed to the injector as the internal types it
+    // takes.
     using dt = dnnl::memory::data_type;
     using tag = dnnl::memory::format_tag;
     const dnnl::memory::desc dst_desc({n, 1}, dt::f32, tag::ab);
     const dnnl::memory::desc rhs_desc({n, 1}, dt::f32, tag::ab);
+    const dnnl::memory::desc mul_rhs_desc({1, 1}, dt::s8, tag::ab);
 
     dnnl::post_ops po;
     po.append_binary(dnnl::algorithm::binary_add, rhs_desc);
+    po.append_binary(dnnl::algorithm::binary_mul, mul_rhs_desc);
 
     const impl::memory_desc_t &dst_md = *dst_desc.get();
     const impl::post_ops_t &post_ops = *po.get();
@@ -1531,6 +1541,19 @@ TEST(IntegrationTests, BinaryPostOpAddsPerElementRhs) {
     // Build the dot-product IR that feeds the injector: one accumulator per
     // output element, each reduced to a scalar.
     ir_t ir;
+
+    // The scalar argument is loaded before the dot products, as a kernel loads
+    // it once before the operations that read it. The injector reads the
+    // per-element argument itself, so the list has `none` at its position.
+    postops_config_t preload_cfg;
+    preload_cfg.post_ops = &post_ops;
+    preload_cfg.dst_md = &dst_md;
+    preload_cfg.rhs_arg_offset = (int)offsetof(binary_args_t, binary_rhs);
+    const std::vector<vreg_t> preloaded_rhs
+            = preload_inject_postops_rhs(ir, preload_cfg, /*max_regs=*/1);
+    ASSERT_EQ(preloaded_rhs.size(), 2u);
+    EXPECT_EQ(preloaded_rhs[0], vreg_t::none);
+    ASSERT_NE(preloaded_rhs[1], vreg_t::none);
 
     const vreg_t a_ptr = ir.new_gpr();
     ir.load_param(a_ptr, offsetof(binary_args_t, a));
@@ -1563,7 +1586,7 @@ TEST(IntegrationTests, BinaryPostOpAddsPerElementRhs) {
     std::vector<dim_t> out_byte_off(n);
     for (int r = 0; r < n; r++)
         out_byte_off[r] = r * (dim_t)sizeof(float);
-    ir.inject_postops(acc, c_ptr, out_byte_off, /*n_elems=*/1);
+    ir.inject_postops(acc, c_ptr, out_byte_off, /*n_elems=*/1, preloaded_rhs);
 
     for (int r = 0; r < n; r++)
         ir.vstore_scalar(
@@ -1587,14 +1610,16 @@ TEST(IntegrationTests, BinaryPostOpAddsPerElementRhs) {
         b_data[i] = (float)(i - 3);
     for (int r = 0; r < n; r++)
         rhs[r] = (float)(10 * (r + 1));
+    const int8_t mul_rhs = 5;
 
-    const void *rhs_ptrs[1] = {rhs.data()};
+    const void *rhs_ptrs[2] = {rhs.data(), &mul_rhs};
     binary_args_t args {a.data(), b_data.data(), c.data(), rhs_ptrs, c.data()};
     kernel.run(&args);
 
     for (int r = 0; r < n; r++) {
         const float expected
-                = ref_dot(&a[r * simd_w()], b_data.data(), simd_w()) + rhs[r];
+                = (ref_dot(&a[r * simd_w()], b_data.data(), simd_w()) + rhs[r])
+                * mul_rhs;
         EXPECT_FLOAT_EQ(c[r], expected) << "row " << r;
     }
 }

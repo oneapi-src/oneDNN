@@ -102,13 +102,27 @@ struct avx2_backend_t {
         else { JIT_ASSERT(!"vstore_scalar: dtype not implemented"); }
     }
 
-    // Load one element and replicate it across `dst`.
+    // Load one element and replicate it across `dst`. An s32, s8, or u8
+    // element is converted to f32.
     void vload_bcast(int d, int base, dim_t disp, data_type_t mem_dt,
             data_type_t reg_dt) {
         const auto addr = gen().ptr[Xbyak::Reg64(base) + (int)disp];
-        if (mem_dt == data_type::f32 && reg_dt == data_type::f32)
+        if (mem_dt == data_type::f32 && reg_dt == data_type::f32) {
             gen().vbroadcastss(Xbyak::Ymm(d), addr);
-        else { JIT_ASSERT(!"vload_bcast: dtype not implemented"); }
+        } else if (mem_dt == data_type::s32 && reg_dt == data_type::f32) {
+            gen().vpbroadcastd(Xbyak::Ymm(d), addr);
+            gen().vcvtdq2ps(Xbyak::Ymm(d), Xbyak::Ymm(d));
+        } else if (mem_dt == data_type::s8 && reg_dt == data_type::f32) {
+            gen().vpbroadcastb(Xbyak::Xmm(d), addr);
+            gen().vpmovsxbd(Xbyak::Ymm(d), Xbyak::Xmm(d));
+            gen().vcvtdq2ps(Xbyak::Ymm(d), Xbyak::Ymm(d));
+        } else if (mem_dt == data_type::u8 && reg_dt == data_type::f32) {
+            gen().vpbroadcastb(Xbyak::Xmm(d), addr);
+            gen().vpmovzxbd(Xbyak::Ymm(d), Xbyak::Xmm(d));
+            gen().vcvtdq2ps(Xbyak::Ymm(d), Xbyak::Ymm(d));
+        } else {
+            JIT_ASSERT(!"vload_bcast: dtype not implemented");
+        }
     }
 
     void vadd(int d, int s, data_type_t dt) { // dst += s0
