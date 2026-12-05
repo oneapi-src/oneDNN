@@ -620,7 +620,29 @@ void Generator<hw>::broadcastToWG(FlagRegister leaderFlag, GRF value, const Comm
 template <HW hw>
 void Generator<hw>::initInterface(const CommonProblem &problem, const CommonStrategy &strategy, CommonState &state)
 {
-    interface.requireArbitrationMode(strategy.arbitrationMode);
+    auto mode = strategy.arbitrationMode;
+
+    // The runtime keeps the thread arbitration policy of the last kernel that requested one: a kernel without a
+    //  thread_scheduling_mode entry inherits it (compute-runtime StateComputeModeProperties::setThreadArbitrationProperty
+    //  applies the platform default only while nothing has been requested). A kernel that requests round-robin
+    //  (the 'rr' catalog token) therefore changes the timing of every later kernel that does not.
+    // Request the platform default policy explicitly (compute-runtime caps_*.h, defaultThreadArbitrationPolicy):
+    //   Gen12LP (XeLP), XeHPG (incl. XeLPG)            AgeBased                    -> OldestFirst  (age_based)
+    //   XeHPC, Xe2 (BMG, LNL), Xe3, Xe3p               RoundRobinAfterDependency   -> RoundRobinOnStall (round_robin_stall)
+    // Gen9, Gen10, Gen11 and XeHP are left unchanged (not covered by the runtime sources this was derived from).
+    if (mode == ngen::ThreadArbitrationMode::Default) {
+        switch (hw) {
+            case HW::XeLP:
+            case HW::XeHPG: mode = ngen::ThreadArbitrationMode::OldestFirst; break;
+            case HW::XeHPC:
+            case HW::Xe2:
+            case HW::Xe3:
+            case HW::Xe3p: mode = ngen::ThreadArbitrationMode::RoundRobinOnStall; break;
+            default: break;
+        }
+    }
+
+    interface.requireArbitrationMode(mode);
 }
 
 // Common state initialization code.
