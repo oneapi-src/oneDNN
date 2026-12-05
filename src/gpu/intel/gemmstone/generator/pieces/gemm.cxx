@@ -565,7 +565,7 @@ void Generator<hw>::gemm(GEMMProblem &problem, GEMMStrategy &strategy, GEMMState
             add(1, state.j0, state.j0, -shiftJ0);
             divUp(state.j0, state.j0, strategy.cInterleaveChunk(problem.Tc_ext), strategy, state);
         }
-        if (problem.hasBinaryPostOp() && strategy.cInterleave) {
+        if (strategy.cInterleave && (problem.hasBinaryPostOp() || problem.cOffset != COffset::None || problem.sumB)) {
             state.ctiShiftJ0 = state.ra.alloc_sub<int32_t>();
             mov(1, state.ctiShiftJ0, shiftJ0);
         }
@@ -601,6 +601,8 @@ void Generator<hw>::gemm(GEMMProblem &problem, GEMMStrategy &strategy, GEMMState
     auto &i0p = (strategy.coopA == CoopSplit::FullK) ? state.wgI0 : state.i0;
     auto &j0p = (strategy.coopB == CoopSplit::FullK) ? state.wgJ0 : state.j0;
     gemmOffsetABC(true, state.i0, state.j0, state.h0, i0p, j0p, problem, strategy, state);
+    if (strategy.cInterleave && !strategy.persistentLoop() && !problem.hasBinaryPostOp())
+        state.ra.safeRelease(state.ctiShiftJ0);
     if (!(strategy.prefetchA && strategy.A_prefetch.address2D)) state.ra.safeRelease(state.wgI0);
     if (!(strategy.prefetchB && strategy.B_prefetch.address2D)) state.ra.safeRelease(state.wgJ0);
 

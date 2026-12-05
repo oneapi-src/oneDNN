@@ -283,6 +283,17 @@ bool Generator<hw>::gemmBinaryOpC(BinaryOp op, bool row, bool column,
         CO_strategy.accessType = AccessType::Block;
     }
 
+    // With C interleaving, thread columns are strided by the interleave chunk in memory.
+    Subregister ctiLD;
+    if (strategy.cInterleave && column && !row) {
+        CO.layout = MatrixLayout::N;
+        CO_strategy.accessType = CO_strategy.base.isStateless() ? AccessType::Scattered
+                                                                 : AccessType::ChannelScattered;
+        ctiLD = state.ra.alloc_sub<uint32_t>();
+        mov(1, ctiLD, strategy.cInterleaveChunk(problem.Tc_ext) * Tco.size());
+        ld = ctiLD;
+    }
+
     bool coColMajor = isColMajor(CO.layout);
 
 #ifdef GEMMSTONE_STANDALONE
@@ -402,6 +413,7 @@ bool Generator<hw>::gemmBinaryOpC(BinaryOp op, bool row, bool column,
 
     safeReleaseMaskAssignments(masks, state);
     safeReleaseRanges(CO_addrs, state);
+    state.ra.safeRelease(ctiLD);
 
     return true;
 }
@@ -533,6 +545,11 @@ void Generator<hw>::gemmLoadBinaryOpArgs(const GEMMProblem &problem, const GEMMS
 
             bool row = problem.postOps.binaryRow[i];
             bool col = problem.postOps.binaryCol[i];
+            if (col && !row) {
+                // Column vector: add the starting column; the chunk stride is applied in gemmOffsetABC.
+                eadd(1, offset, offset, state.ctiShiftJ0, strategy, state);
+                continue;
+            }
             if (!(row && col)) continue;
 
             auto ld = state.inputs.binaryLDs[i];

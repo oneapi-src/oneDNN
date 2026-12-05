@@ -459,6 +459,15 @@ void Generator<hw>::gemmOffsetABC(bool initial, Subregister i0, Subregister j0, 
     if (doB  && j0.isValid())  doBOffset(offsetB,  j0);
     if (doBp && j0p.isValid()) doBOffset(offsetBp, j0p);
 
+    // With C interleaving, j0 is in compressed units: column x maps to ctiShiftJ0 + chunk * x.
+    auto addCOJ0 = [&](const ngen::InstructionModifier &mod, Subregister offsetCOx, Subregister j0x) {
+        if (strategy.cInterleave) {
+            emad(mod, offsetCOx, offsetCOx, j0x, strategy.cInterleaveChunk(Tc_ext) * Tco.size(), strategy, state);
+            eaddScaled(mod, offsetCOx, offsetCOx, state.ctiShiftJ0, Tco, strategy, state);
+        } else
+            eaddScaled(mod, offsetCOx, offsetCOx, j0x, Tco, strategy, state);
+    };
+
     FlagRegister flagCOR, flagCOC;
     if (doCO) {
         flagCOR = state.raVFlag.alloc();
@@ -500,7 +509,7 @@ void Generator<hw>::gemmOffsetABC(bool initial, Subregister i0, Subregister j0, 
             jmpi(1, lDone);
             mark(lNoMatrixOffset);
         }
-        eaddScaled(1 | flagCOC, offsetCO, offsetCO, j0, Tco, strategy, state);
+        addCOJ0(1 | flagCOC, offsetCO, j0);
         eaddScaled(1 | flagCOR, offsetCO, offsetCO, i0, Tco, strategy, state);
         state.raVFlag.safeRelease(flagCOR);
         state.raVFlag.safeRelease(flagCOC);
@@ -523,12 +532,17 @@ void Generator<hw>::gemmOffsetABC(bool initial, Subregister i0, Subregister j0, 
             eadd(1, offset, offset, tempQ0.reinterpret(0, offset.getType()), strategy, state);
         } else if (row)
             eaddScaled(1, offset, offset, i0, T, strategy, state);
-        else if (col)
-            eaddScaled(1, offset, offset, j0, T, strategy, state);
+        else if (col) {
+            // The starting column shift was already added in gemmLoadBinaryOpArgs.
+            if (strategy.cInterleave)
+                emad(1, offset, offset, j0, strategy.cInterleaveChunk(Tc_ext) * T.size(), strategy, state);
+            else
+                eaddScaled(1, offset, offset, j0, T, strategy, state);
+        }
     }
 #endif
     if (doC && problem.sumA) eaddScaled(1, offsetCO, offsetCO, i0, Tco, strategy, state);
-    if (doC && problem.sumB) eaddScaled(1, offsetCO, offsetCO, j0, Tco, strategy, state);
+    if (doC && problem.sumB) addCOJ0(1, offsetCO, j0);
 
     // When k blocking
     //   A += h0 * lda (N) h0 (T) h0 * mb (Pc)
