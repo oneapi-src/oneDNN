@@ -50,6 +50,20 @@ struct tile_config_t {
     std::vector<tile_shape_t> shapes;
 };
 
+// Registers a kernel hands to code outside the IR that writes them without
+// restoring them. They are taken out of the allocatable pools. The JIT post-ops
+// injector is the one such consumer today (see `postops_injector_t`).
+//
+//   gprs  - general-purpose registers
+//   vecs  - vector registers
+//   masks - opmasks, on AVX-512 only. On AVX2* a mask is a vector register, so
+//           they are ignored there
+struct reserved_regs_t {
+    std::vector<int> gprs;
+    std::vector<int> vecs;
+    std::vector<int> masks;
+};
+
 // Creates the register config for the given ISA.
 //
 // The number of vector registers and their spill-slot size are inferred
@@ -72,20 +86,14 @@ struct tile_config_t {
 // - `rsp_reg` (stack pointer)
 // - `param_reg` (parameter pointer)
 // - `rbp` (frame pointer) when the build option `DNNL_SAFE_RBP` was specified.
-// - `reserved_masks` opmasks, on AVX-512 only
+// - the registers `reserved` names (see `reserved_regs_t`)
 //
 // Spilled values need no reserved register. The allocator gives each operation
 // a temp register for every spilled operand (see `temp_reg_t`).
 //
-// `reserved_masks` names the opmasks a kernel hands to code outside the IR that
-// writes them without restoring them. The JIT post-ops injector is the one such
-// consumer today (see `postops_injector_t`). On AVX2* a mask is a vector
-// register, so `reserved_masks` is ignored there.
-//
 // Export for testing.
 reg_config_t DNNL_API make_reg_config(cpu_isa_t isa, int param_reg, int rsp_reg,
-        const std::vector<int> &reserved_masks,
-        const tile_config_t &tiles = {});
+        const reserved_regs_t &reserved, const tile_config_t &tiles = {});
 
 } // namespace ir
 } // namespace x64
