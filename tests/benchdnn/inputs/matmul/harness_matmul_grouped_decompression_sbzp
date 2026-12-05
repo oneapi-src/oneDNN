@@ -1,4 +1,4 @@
-# static_sbzp wei decompression, grouped GEMM (2Dx3D): variable M, weights 3D
+# static_sbzp wei decompression, grouped GEMM with variable M, weights 3D
 # [G, K, N], w = q * scale - zp with floating-point zero-points
 
 # Weights data types and layouts (microkernel loads)
@@ -10,7 +10,7 @@
 --grouped=0:8:balanced
 --attr-scales=wei:7:f16:32x1:sbzp
 --attr-zero-points=wei:7:f16:32x1:sbzp
-256x512:8x512x256
+8x256x512:8x512x256
 
 # bf16 activations, scales and zero-points
 --reset
@@ -21,7 +21,7 @@
 --attr-zero-points=wei:7:bf16:64x1:sbzp
 --attr-fpmath=bf16:true
 --grouped=0:8:balanced
-256x512:8x512x256
+8x256x512:8x512x256
 
 # f32 activations (reference implementations)
 --reset
@@ -31,7 +31,7 @@
 --attr-zero-points=wei:7:f16:32x1:sbzp
 --attr-fpmath=strict:true
 --grouped=0:8:balanced
-256x512:8x512x256
+8x256x512:8x512x256
 
 # Scales and zero-points also grouped along N
 --reset
@@ -42,7 +42,7 @@
 --attr-zero-points=wei:7:f16:64x2:sbzp
 --attr-fpmath=f16:true
 --grouped=0:8:balanced
-256x512:8x512x256
+8x256x512:8x512x256
 
 # Column-wise scales and zero-points without K groups
 --reset
@@ -52,7 +52,7 @@
 --attr-zero-points=wei:5:f16::sbzp
 --attr-fpmath=strict:true
 --grouped=0:8:balanced
-256x512:8x512x256
+8x256x512:8x512x256
 
 # Zero-points N-grouped differently from the scales, a single K group, and
 # zero-points in a data type other than src
@@ -63,13 +63,13 @@
 --grouped=0:8:balanced
 --attr-scales=wei:7:f16:32x1:sbzp
 --attr-zero-points=wei:7:f16:32x2:sbzp
-256x512:8x512x256
+8x256x512:8x512x256
 --attr-scales=wei:7:f16:512x1:sbzp
 --attr-zero-points=wei:7:f16:512x1:sbzp
-256x512:8x512x256
+8x256x512:8x512x256
 --attr-scales=wei:7:f16:32x1:sbzp
 --attr-zero-points=wei:7:bf16:32x1:sbzp
-256x512:8x512x256
+8x256x512:8x512x256
 
 # static_sbzp scales without zero-points
 --reset
@@ -78,7 +78,7 @@
 --attr-scales=wei:7:f16:32x1:sbzp
 --attr-fpmath=f16:true
 --grouped=0:8:balanced
-256x512:8x512x256
+8x256x512:8x512x256
 
 # Bias and post-ops
 --reset
@@ -89,9 +89,9 @@
 --attr-scales=wei:7:f16:64x1:sbzp
 --attr-zero-points=wei:7:f16:64x1:sbzp
 --attr-fpmath=f16:true
---attr-post-ops=relu+mul:f16:3:grouped
+--attr-post-ops=relu+mul:f16:7:grouped
 --grouped=0:8:balanced
-256x512:8x512x256
+8x256x512:8x512x256
 
 # MoE decode with GGUF Q4_K (group 32) and Q4_1 (group 64) experts:
 # Qwen1.5-MoE-A2.7B (E=60, top-k=4, hidden=2048, expert_dim=1408),
@@ -104,12 +104,12 @@
 --attr-scales=wei:7:f16:32x1:sbzp
 --attr-zero-points=wei:7:f16:32x1:sbzp
 --grouped=0:60:decode
-4x2048:60x2048x1408
+60x4x2048:60x2048x1408
 --grouped=0:256:decode
-8x512:256x512x2048
+256x8x512:256x512x2048
 --attr-scales=wei:7:f16:64x1:sbzp
 --attr-zero-points=wei:7:f16:64x1:sbzp
 --grouped=0:60:decode
-4x1408:60x1408x2048
+60x4x1408:60x1408x2048
 --grouped=0:256:decode
-8x2048:256x2048x512
+256x8x2048:256x2048x512

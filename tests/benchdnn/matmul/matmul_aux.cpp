@@ -123,7 +123,7 @@ std::string prb_t::set_repro_line() {
     if (canonical || !impl_filter.is_def() || !global_impl_filter.is_def())
         s << impl_filter;
 
-    s << static_cast<const prb_vdims_t &>(*this);
+    s << user_vdims;
 
     return s.str();
 }

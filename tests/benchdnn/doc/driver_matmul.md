@@ -26,9 +26,12 @@ where *matmul-knobs* are:
             Refer to [data types](knobs_dt.md) for details.
  - `--bia_mask=INT` -- a bit-mask that indicates which bias dimensions are
             broadcasted. 0-bit means broadcast, 1-bit means full dimension.
-            Note: for grouped matmul (`--grouped`) only `bia_mask=2`
-            (N-axis only) is supported. The resulting bias shape is `[G, N]`,
-            i.e. one value per output column per expert.
+            Note: for grouped matmul (`--grouped`) with variable `M` the bias
+            shape is always `[G, 1, N]`, i.e. one value per output column per
+            expert, which is `bia_mask=5` over the destination `{G, M, N}`.
+            The default mask gives the same bias. Other masks are rejected
+            unless they differ from `5` only in dimensions of size 1.
+            Variable `K` takes no bias.
  - `--runtime_dims_masks=[INT][:INT]` -- a bit-mask with values for `src` and
             `weights` that indicates whether a dimension is
             `DNNL_RUNTIME_DIM_VAL` (indicated as 1-bit in the corresponding
@@ -40,20 +43,37 @@ where *matmul-knobs* are:
             default. Refer to [encodings](knobs_encoding.md) for details.
  - `--grouped=DIM_IDX:NUM_GROUPS:size0+size1+...+sizeN[:max_size]` -- specifies
             grouped encoding for a given dimension to execute grouped GEMM.
-            `DIM_IDX` is the dimension index (`0` is `M`, `1` is `K`),
+            `DIM_IDX` is the variable dimension (`0` is `M`, `1` is `K`),
             `NUM_GROUPS` is the number of tensors in a group or number of experts,
             `size0+size1+...+sizeN` are `+`-separated sizes or resolved variable
             dimensions, and optional `max_size` is the max variable dim hint for
             optimal dispatch.
-            When `M` is variable, weights must be provided as 3D `[G,K,N]`
-            where `G` matches `NUM_GROUPS`. When `K` is variable, weights are
-            2D `[total_K,N]` and the destination is 3D `[G,M,N]`.
-            Multiple configs can be comma-separated to iterate over them.
-            Example: `--grouped=0:4:32+0+32+96 160x512:4x512x256`
+            The problem takes 3D shapes `GxMxK:GxKxN`, as oneDNN verbose prints
+            them: `G` comes first and matches `NUM_GROUPS`, and the variable
+            dimension is the total over groups. When `M` is variable, the
+            source is `[G,total_M,K]`, weights are dense `[G,K,N]`, and the
+            destination is `[G,total_M,N]`. When `K` is variable, the source is
+            `[G,M,total_K]`, weights are `[G,total_K,N]`, and the destination
+            is dense `[G,M,N]`.
+            Grouped tensors have a fixed layout with the variable dimension
+            outermost: row-major source and destination when `M` is variable,
+            column-major source and row-major weights when `K` is variable.
+            `--stag`, `--wtag`, `--dtag` and `--strides` apply only to the
+            dense tensor: the weights when `M` is variable and the destination
+            when `K` is variable.
+            Multiple configs can be comma-separated to iterate over them; they
+            must have the same `NUM_GROUPS`.
+            Masks of `--attr-scales` and `--attr-zero-points` are over the 3D
+            operands, src `{G, M, K}` and weights `{G, K, N}`: e.g., `src:3`
+            gives row-wise and `src:7` K-grouped src scales.
+            Example: `--grouped=0:4:32+0+32+96 4x160x512:4x512x256`
             means `M` dimension is variable, `4` experts are used, `32, 0, ...`
             are sizes of each group with total `32+0+32+96 = 160`.
+            Example: `--grouped=1:4:16+48+0+64 4x24x128:4x128x40` means `K`
+            dimension is variable with total `16+48+0+64 = 128`.
             Example: `--grouped=0:4:8+8+8+8:8` specifies max group size of `8`.
-            Example: `--grouped=0:4:8+8+8+8,0:3:2+6+8` iterates over two configs.
+            Example: `--grouped=0:4:8+8+8+8,0:4:2+6+8+16`
+            iterates over two configs.
  - `--grouped=DIM_IDX:NUM_GROUPS:PROFILE[.PARAM][:HINT]` -- alternative form
             that generates per-group sizes from a `PROFILE`. The total variable
             dimension is taken from the problem shape (e.g. `total_M`).
@@ -69,13 +89,16 @@ where *matmul-knobs* are:
             Optional `PARAM` is attached to `PROFILE` with a `.`.
             Optional `HINT` is the max_variable_dim dispatch hint, if not
             provided, it defaults to the largest generated group.
-            Example: `--grouped=0:64:balanced 512x512:64x512x256`
-            Example: `--grouped=0:64:balanced:512 512x512:64x512x256`
-            Example: `--grouped=0:32:hot.80 256x512:32x512x256`
-            Example: `--grouped=0:16:decode 8x512:16x512x256`
-            Note: a binary post-op with `mask = 0` (e.g.
-            `--attr-post-ops=mul:f32:0`) is applied per group (`[G, 1]`,
-            e.g. NVFP4 global scale), not a whole-tensor.
+            Example: `--grouped=0:64:balanced 64x512x512:64x512x256`
+            Example: `--grouped=0:64:balanced:512 64x512x512:64x512x256`
+            Example: `--grouped=0:32:hot.80 32x256x512:32x512x256`
+            Example: `--grouped=0:16:decode 16x8x512:16x512x256`
+            Masks of binary post-ops are over the 3D destination `{G, M, N}`:
+            e.g., `mul:f32:1` multiplies by one value per group. A tensor
+            varying along `M` takes `grouped` in the tag position to follow
+            the destination groups: `mul:f32:3:grouped` for one value per
+            row, `mul:f32:7:grouped` for one value per element. Masks without
+            `M` don't take `grouped`.
  - `--gpu-kernel=STR` -- GPU kernel override, passed via a primitive
             attribute. `N` runs the Nth candidate after sort (rank); `A-B` and
             `all` run ranks `A` through `B` or every rank, clamped to the
