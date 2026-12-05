@@ -34,24 +34,31 @@ namespace impl {
 namespace cpu {
 namespace x64 {
 
-template <cpu_isa_t isa>
+namespace jit_uni_pool_kernel_utils {
+status_t init_conf(jit_pool_conf_t &jpp, primitive_attr_t &attr,
+        const pooling_pd_t *ppd, cpu_isa_t isa);
+
+void init_scratchpad(
+        const jit_pool_conf_t &jpp, memory_tracking::registrar_t &scratchpad);
+
+jit_generator_t *create_kernel(
+        const jit_pool_conf_t &jpp, const memory_desc_t *dst_md, cpu_isa_t isa);
+} // namespace jit_uni_pool_kernel_utils
+
+template <typename Vmm>
 struct jit_uni_pool_kernel_t : public jit_generator_t {
 
-    jit_uni_pool_kernel_t(
-            const jit_pool_conf_t &ajpp, const memory_desc_t *dst_md);
+    jit_uni_pool_kernel_t(const jit_pool_conf_t &ajpp,
+            const memory_desc_t *dst_md, cpu_isa_t isa);
     jit_pool_conf_t jpp;
 
     ~jit_uni_pool_kernel_t() override;
 
     DECLARE_CPU_JIT_AUX_FUNCTIONS(jit_uni_pool_kernel_t)
 
-    static status_t init_conf(jit_pool_conf_t &jpp, primitive_attr_t &attr,
-            const pooling_pd_t *ppd);
-
-    static void init_scratchpad(const jit_pool_conf_t &jpp,
-            memory_tracking::registrar_t &scratchpad);
-
 private:
+    const cpu_isa_t isa_;
+
     using Xmm = Xbyak::Xmm;
     using Ymm = Xbyak::Ymm;
     using Zmm = Xbyak::Zmm;
@@ -59,10 +66,8 @@ private:
     using Reg32 = Xbyak::Reg32;
     using Reg64 = Xbyak::Reg64;
 
-    using Vmm = typename cpu_isa_traits_t<isa>::Vmm;
-
     int vmm_idx_upper_bound() const noexcept {
-        return is_superset(isa, avx512_core) ? 31 : 15;
+        return is_superset(isa_, avx512_core) ? 31 : 15;
     }
 
     int reg_idx(int idx) const noexcept { return vmm_idx_upper_bound() - idx; }
@@ -78,7 +83,7 @@ private:
     }
 
     const Xbyak::AddressFrame &vmmword
-            = utils::one_of(isa, avx2, avx2_vnni_2) ? yword : zword;
+            = utils::one_of(isa_, avx2, avx2_vnni_2) ? yword : zword;
 
     Xmm vmm_mask = Xmm(0);
     Xmm xmm_tmp_1 = Xmm(0);
@@ -201,18 +206,13 @@ private:
     void apply_postops(int ur_bc, int ur_w, int c_block,
             const std::function<bool(int, bool)> &is_tail_predicate);
 
-    static bool init_post_ops_conf(jit_pool_conf_t &jpp,
-            const primitive_attr_t &attr, const memory_desc_wrapper &dst_d);
-
     inline bool use_bf16_emulation() const {
-        return jpp.is_bf16 && !isa_has_bf16(jpp.isa) && isa != avx2_vnni_2;
+        return jpp.is_bf16 && !isa_has_bf16(jpp.isa) && isa_ != avx2_vnni_2;
     }
 
     inline bool use_fp8_emulation() const {
-        return jpp.is_fp8 && is_superset(isa, avx512_core_fp16);
+        return jpp.is_fp8 && is_superset(isa_, avx512_core_fp16);
     }
-
-    static bool has_large_buffers(const pooling_pd_t *ppd);
 
     std::unique_ptr<fp8_conversion_e5m2_t> f8_e5m2_cvt_;
     std::unique_ptr<fp8_conversion_e4m3_t> f8_e4m3_cvt_;

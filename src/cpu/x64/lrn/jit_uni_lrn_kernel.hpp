@@ -82,22 +82,23 @@ enum class lrn_config_t {
 template <class Derived>
 class jit_uni_lrn_kernel_t; // primary template
 
-template <template <cpu_isa_t isa> class Derived, cpu_isa_t isa>
-class jit_uni_lrn_kernel_t<Derived<isa>> : public jit_generator_t {
+// Kernels are templated on the vector register type only, so all ISAs of the
+// same vector length share a single instantiation.
+template <template <typename> class Derived, typename Vmm>
+class jit_uni_lrn_kernel_t<Derived<Vmm>> : public jit_generator_t {
 public:
-    jit_uni_lrn_kernel_t(data_type_t dt, const char *name = jit_name());
+    jit_uni_lrn_kernel_t(
+            data_type_t dt, cpu_isa_t isa, const char *name = jit_name());
     jit_uni_lrn_kernel_t(data_type_t dt, const within_config_t &J,
-            const char *name = jit_name());
+            cpu_isa_t isa, const char *name = jit_name());
 
     ~jit_uni_lrn_kernel_t() override;
 
     DECLARE_CPU_JIT_AUX_FUNCTIONS(jit_uni_lrn_kernel_t);
     static constexpr int VECTOR_LENGTH
-            = (cpu_isa_traits_t<isa>::vlen / sizeof(float));
+            = (vreg_traits_t<Vmm>::vlen / sizeof(float));
 
 protected:
-    using Vmm = typename cpu_isa_traits_t<isa>::Vmm;
-
     void load_constant(float constant, const Vmm &v_constant,
             const Xbyak::Xmm &x_constant);
     void within_loop(
@@ -105,6 +106,7 @@ protected:
     void within_body_reg_blocked(int loop_count, int max_reg_block, int hoff,
             int Hoff, int woff, int Woff, int stride, prop_kind_t pk);
 
+    const cpu_isa_t isa_;
     const data_type_t dt_;
     const bool emulate_bfloat_ = false;
     const Xbyak::Zmm bf16_emu_reserv_1_ = Xbyak::Zmm(28);
@@ -117,31 +119,30 @@ protected:
     const Xbyak::Reg64 w_ = this->r10;
     const Xbyak::Reg64 imm_addr64_ = this->rbx;
     const Xbyak::Reg64 reg_tmp_ = this->rsi;
-    static constexpr size_t simd_w_
-            = cpu_isa_traits_t<isa>::vlen / sizeof(float);
+    static constexpr size_t simd_w_ = vreg_traits_t<Vmm>::vlen / sizeof(float);
     int single_pixel_offset_;
 
     io::jit_io_multi_dt_helper_t<Vmm> io_;
 };
 
-template <cpu_isa_t isa>
+template <typename Vmm>
 class jit_uni_lrn_fwd_kernel_t
-    : public jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<isa>> {
+    : public jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<Vmm>> {
 public:
     DECLARE_CPU_JIT_AUX_FUNCTIONS(jit_uni_lrn_fwd_kernel_t)
 
     jit_uni_lrn_fwd_kernel_t(data_type_t dt, const within_config_t &J, float A,
-            float K, prop_kind_t pk);
+            float K, prop_kind_t pk, cpu_isa_t isa);
     jit_uni_lrn_fwd_kernel_t(data_type_t dt, const nchw8c_across_t &J, float A,
-            float K, prop_kind_t pk);
+            float K, prop_kind_t pk, cpu_isa_t isa);
     jit_uni_lrn_fwd_kernel_t(data_type_t dt, const nhwc_across_t &J, float A,
-            float K, prop_kind_t pk);
+            float K, prop_kind_t pk, cpu_isa_t isa);
     jit_uni_lrn_fwd_kernel_t(data_type_t dt, const nchw_across_t &J, float A,
-            float K, prop_kind_t pk);
+            float K, prop_kind_t pk, cpu_isa_t isa);
     ~jit_uni_lrn_fwd_kernel_t() override;
 
 private:
-    using Base = jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<isa>>;
+    using Base = jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<Vmm>>;
 
     void generate() override {
         switch (config_) {
@@ -170,7 +171,6 @@ public:
 
 private:
     friend Base;
-    using typename Base::Vmm;
 
     void within_body(int hoff, int Hoff, int woff, int Woff, int stride,
             prop_kind_t pk, int reg_block = 1, int single_pixel_offset = 0);
@@ -202,19 +202,19 @@ private:
     static constexpr int stack_space_needed_ = 11 * 4 * sizeof(float) + 16;
 };
 
-template <cpu_isa_t isa>
+template <typename Vmm>
 class jit_uni_lrn_bwd_kernel_t
-    : public jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<isa>> {
+    : public jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<Vmm>> {
 public:
     DECLARE_CPU_JIT_AUX_FUNCTIONS(jit_uni_lrn_bwd_kernel_t)
 
     jit_uni_lrn_bwd_kernel_t(data_type_t dt, const nchw8c_across_t &J, float A,
-            float B, int use_h_parallel);
-    jit_uni_lrn_bwd_kernel_t(
-            data_type_t dt, const within_config_t &J, float A, float B);
+            float B, int use_h_parallel, cpu_isa_t isa);
+    jit_uni_lrn_bwd_kernel_t(data_type_t dt, const within_config_t &J, float A,
+            float B, cpu_isa_t isa);
 
 private:
-    using Base = jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<isa>>;
+    using Base = jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<Vmm>>;
 
     void generate() override {
         switch (config_) {
@@ -235,7 +235,6 @@ public:
 
 private:
     friend Base;
-    using typename Base::Vmm;
 
     void within_body(int hoff, int Hoff, int woff, int Woff, int stride,
             prop_kind_t pk, int reg_block = 1, int single_pixel_offset = 0);

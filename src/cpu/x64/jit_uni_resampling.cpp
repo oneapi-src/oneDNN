@@ -215,35 +215,22 @@ status_t jit_uni_resampling_fwd_t::get_proper_kernel_for_avx512(
             format_tag::nCw8c, format_tag::nChw8c, format_tag::nCdhw8c);
     if (is_superset(conf.isa, avx512_core_fp16))
         return safe_ptr_assign(kernel_,
-                new jit_uni_resampling_kernel_t<avx512_core_fp16, Xbyak::Zmm>(
-                        conf, dst_md));
+                new jit_uni_resampling_kernel_t<Xbyak::Zmm>(conf, dst_md));
 
     if (memory_desc_matches_tag(*pd()->src_md(), blocked_8_tag)) {
         return safe_ptr_assign(kernel_,
-                new jit_uni_resampling_kernel_t<avx512_core, Xbyak::Ymm>(
-                        conf, dst_md));
+                new jit_uni_resampling_kernel_t<Xbyak::Ymm>(conf, dst_md));
     }
 
-    return safe_ptr_assign(kernel_,
-            new jit_uni_resampling_kernel_t<avx512_core, Xbyak::Zmm>(
-                    conf, dst_md));
+    return safe_ptr_assign(
+            kernel_, new jit_uni_resampling_kernel_t<Xbyak::Zmm>(conf, dst_md));
 }
 
 status_t jit_uni_resampling_fwd_t::get_proper_kernel_for_avx(
         const memory_desc_t *dst_md, const jit_resampling_conf_t &conf) {
-    using namespace data_type;
-
-    const bool is_xf16 = utils::one_of(conf.src_data_type, bf16, f16)
-            || utils::one_of(conf.dst_data_type, bf16, f16);
-    if (is_xf16 && is_superset(conf.isa, avx2_vnni_2))
-        return safe_ptr_assign(kernel_,
-                new jit_uni_resampling_kernel_t<avx2_vnni_2, Xbyak::Ymm>(
-                        conf, dst_md));
-
     if (is_superset(conf.isa, avx2)) {
         return safe_ptr_assign(kernel_,
-                new jit_uni_resampling_kernel_t<avx2, Xbyak::Ymm>(
-                        conf, dst_md));
+                new jit_uni_resampling_kernel_t<Xbyak::Ymm>(conf, dst_md));
     }
 
     return status::runtime_error;

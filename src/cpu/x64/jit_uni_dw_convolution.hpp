@@ -32,66 +32,29 @@ namespace impl {
 namespace cpu {
 namespace x64 {
 
-template <cpu_isa_t isa>
-struct jit_uni_dw_convolution_fwd_t : public primitive_t {
-    using jit_uni_dw_conv_fwd_kernel_inst_t = jit_uni_dw_conv_fwd_kernel_t<isa>;
-
+// The implementation is compiled once for all ISAs; `isa` is a runtime
+// argument of `pd_t::init`. `jit_uni_dw_convolution_fwd_t` below only provides
+// a distinct type per ISA for implementation lists and 1x1 fusion.
+struct jit_uni_dw_convolution_fwd_base_t : public primitive_t {
     struct pd_t : public cpu_convolution_fwd_pd_t {
         // Note: check `USING_INHERITED_IS_IMPOSSIBLE` comment in other files
         // for details why this ctor can't be removed.
         pd_t(const op_desc_t *adesc, const primitive_attr_t *attr,
-                const typename pd_t::base_class *hint_fwd_pd)
+                const base_class *hint_fwd_pd)
             : cpu_convolution_fwd_pd_t(adesc, attr, hint_fwd_pd) {}
 
-        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit_dw:", jcp_.isa, ""),
-                jit_uni_dw_convolution_fwd_t);
-
-        status_t init(const engine_t *engine) {
-            using namespace data_type;
-            VDISPATCH_CONV(is_fwd(), VERBOSE_BAD_PROPKIND);
-            const data_type_t src_dt = src_md()->data_type;
-            const data_type_t dst_dt = dst_md()->data_type;
-            const bool src_dt_ok = isa == avx512_core_fp16 ? src_dt == f16
-                    : isa == avx512_core ? utils::one_of(src_dt, f32, bf16)
-                                         : src_dt == f32;
-            VDISPATCH_CONV(src_dt_ok, VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(
-                    utils::one_of(dst_dt, src_dt, f32), VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(expect_data_types(src_dt, src_dt, data_type::undef,
-                                   dst_dt, f32),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(set_default_alg_kind(alg_kind::convolution_direct),
-                    VERBOSE_BAD_ALGORITHM);
-            VDISPATCH_CONV(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "");
-            VDISPATCH_CONV(
-                    attr()->has_default_values(
-                            primitive_attr_t::skip_mask_t::post_ops, dst_dt),
-                    VERBOSE_UNSUPPORTED_ATTR);
-            VDISPATCH_CONV(
-                    IMPLICATION(this->with_bias(),
-                            utils::one_of(this->desc()->bias_desc.data_type,
-                                    f32, bf16, f16)),
-                    VERBOSE_UNSUPPORTED_BIAS_CFG);
-
-            // TODO: make `init_conf` assign initialized object to `jcp_`
-            CHECK(jit_uni_dw_conv_fwd_kernel_inst_t::init_conf(jcp_, *desc(),
-                    src_md_, weights_md_, bias_md_, dst_md_, attr_));
-
-            auto scratchpad = scratchpad_registry().registrar();
-            jit_uni_dw_conv_fwd_kernel_inst_t::init_scratchpad(
-                    scratchpad, jcp_);
-
-            return status::success;
-        }
-
         jit_conv_conf_t jcp_ = utils::zero<decltype(jcp_)>();
+
+    protected:
+        status_t init(const engine_t *engine, cpu_isa_t isa);
     };
 
-    jit_uni_dw_convolution_fwd_t(const pd_t *apd) : primitive_t(apd) {}
+    explicit jit_uni_dw_convolution_fwd_base_t(const pd_t *apd)
+        : primitive_t(apd) {}
 
     status_t init(engine_t *engine) override {
         CHECK(safe_ptr_assign(kernel_,
-                new jit_uni_dw_conv_fwd_kernel_inst_t(
+                new jit_uni_dw_conv_fwd_kernel_t(
                         pd()->jcp_, *pd()->dst_md(0))));
         return kernel_->create_kernel();
     }
@@ -105,59 +68,50 @@ private:
     void execute_forward(const exec_ctx_t &ctx) const;
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
 
-    std::unique_ptr<jit_uni_dw_conv_fwd_kernel_inst_t> kernel_;
+    std::unique_ptr<jit_uni_dw_conv_fwd_kernel_t> kernel_;
 };
 
 template <cpu_isa_t isa>
-struct jit_uni_dw_convolution_bwd_data_t : public primitive_t {
+struct jit_uni_dw_convolution_fwd_t : public jit_uni_dw_convolution_fwd_base_t {
+    struct pd_t : public jit_uni_dw_convolution_fwd_base_t::pd_t {
+        using base_pd_t = jit_uni_dw_convolution_fwd_base_t::pd_t;
+
+        // Note: check `USING_INHERITED_IS_IMPOSSIBLE` comment in other files
+        // for details why this ctor can't be removed.
+        pd_t(const op_desc_t *adesc, const primitive_attr_t *attr,
+                const typename pd_t::base_class *hint_fwd_pd)
+            : base_pd_t(adesc, attr, hint_fwd_pd) {}
+
+        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit_dw:", jcp_.isa, ""),
+                jit_uni_dw_convolution_fwd_t);
+
+        status_t init(const engine_t *engine) {
+            return base_pd_t::init(engine, isa);
+        }
+    };
+
+    explicit jit_uni_dw_convolution_fwd_t(const pd_t *apd)
+        : jit_uni_dw_convolution_fwd_base_t(apd) {}
+};
+
+// See `jit_uni_dw_convolution_fwd_base_t` for the reasoning behind the base
+// class.
+struct jit_uni_dw_convolution_bwd_data_base_t : public primitive_t {
     struct pd_t : public cpu_convolution_bwd_data_pd_t {
         using cpu_convolution_bwd_data_pd_t::cpu_convolution_bwd_data_pd_t;
 
-        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit_dw:", jcp_.isa, ""),
-                jit_uni_dw_convolution_bwd_data_t);
-
-        status_t init(const engine_t *engine) {
-            using namespace data_type;
-            VDISPATCH_CONV(desc()->prop_kind == prop_kind::backward_data,
-                    VERBOSE_BAD_PROPKIND);
-            const data_type_t diff_src_dt = diff_src_md()->data_type;
-            const data_type_t diff_dst_dt = diff_dst_md()->data_type;
-            const bool diff_dst_dt_ok = isa == avx512_core
-                    ? utils::one_of(diff_dst_dt, f32, bf16)
-                    : diff_dst_dt == f32;
-            VDISPATCH_CONV(diff_dst_dt_ok, VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(utils::one_of(diff_src_dt, diff_dst_dt, f32),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(expect_data_types(diff_src_dt, diff_dst_dt,
-                                   data_type::undef, diff_dst_dt, f32),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(set_default_alg_kind(alg_kind::convolution_direct),
-                    VERBOSE_BAD_ALGORITHM);
-            VDISPATCH_CONV(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "");
-            VDISPATCH_CONV(
-                    attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
-
-            // TODO: make `init_conf` assign initialized object to `jcp_`
-            using jit_uni_dw_conv_bwd_data_kernel_inst
-                    = jit_uni_dw_conv_bwd_data_kernel_t<isa>;
-            CHECK(jit_uni_dw_conv_bwd_data_kernel_inst::init_conf(
-                    jcp_, *desc(), diff_src_md_, weights_md_, diff_dst_md_));
-
-            auto scratchpad = scratchpad_registry().registrar();
-            jit_uni_dw_conv_bwd_data_kernel_t<isa>::init_scratchpad(
-                    scratchpad, jcp_);
-
-            return status::success;
-        }
-
         jit_conv_conf_t jcp_ = utils::zero<decltype(jcp_)>();
+
+    protected:
+        status_t init(const engine_t *engine, cpu_isa_t isa);
     };
 
-    jit_uni_dw_convolution_bwd_data_t(const pd_t *apd) : primitive_t(apd) {}
+    explicit jit_uni_dw_convolution_bwd_data_base_t(const pd_t *apd)
+        : primitive_t(apd) {}
 
     status_t init(engine_t *engine) override {
-        CHECK(safe_ptr_assign(kernel_,
-                new jit_uni_dw_conv_bwd_data_kernel_t<isa>(pd()->jcp_)));
+        CHECK(safe_ptr_assign(
+                kernel_, new jit_uni_dw_conv_bwd_data_kernel_t(pd()->jcp_)));
         return kernel_->create_kernel();
     }
 
@@ -170,69 +124,46 @@ private:
     void execute_backward_data(const exec_ctx_t &ctx) const;
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
 
-    std::unique_ptr<jit_uni_dw_conv_bwd_data_kernel_t<isa>> kernel_;
+    std::unique_ptr<jit_uni_dw_conv_bwd_data_kernel_t> kernel_;
 };
 
 template <cpu_isa_t isa>
-struct jit_uni_dw_convolution_bwd_weights_t : public primitive_t {
+struct jit_uni_dw_convolution_bwd_data_t
+    : public jit_uni_dw_convolution_bwd_data_base_t {
+    struct pd_t : public jit_uni_dw_convolution_bwd_data_base_t::pd_t {
+        using base_pd_t = jit_uni_dw_convolution_bwd_data_base_t::pd_t;
+        using base_pd_t::base_pd_t;
+
+        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit_dw:", jcp_.isa, ""),
+                jit_uni_dw_convolution_bwd_data_t);
+
+        status_t init(const engine_t *engine) {
+            return base_pd_t::init(engine, isa);
+        }
+    };
+
+    explicit jit_uni_dw_convolution_bwd_data_t(const pd_t *apd)
+        : jit_uni_dw_convolution_bwd_data_base_t(apd) {}
+};
+
+// See `jit_uni_dw_convolution_fwd_base_t` for the reasoning behind the base
+// class.
+struct jit_uni_dw_convolution_bwd_weights_base_t : public primitive_t {
     struct pd_t : public cpu_convolution_bwd_weights_pd_t {
         using cpu_convolution_bwd_weights_pd_t::
                 cpu_convolution_bwd_weights_pd_t;
 
-        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit_dw:", jcp_.isa, ""),
-                jit_uni_dw_convolution_bwd_weights_t);
-
-        status_t init(const engine_t *engine) {
-            using namespace data_type;
-            VDISPATCH_CONV(desc()->prop_kind == prop_kind::backward_weights,
-                    VERBOSE_BAD_PROPKIND);
-            const data_type_t src_dt = src_md()->data_type;
-            const data_type_t diff_wei_dt = diff_weights_md()->data_type;
-            const bool src_dt_ok = isa == avx512_core
-                    ? utils::one_of(src_dt, f32, bf16)
-                    : src_dt == f32;
-            VDISPATCH_CONV(src_dt_ok, VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(utils::one_of(diff_wei_dt, src_dt, f32),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(expect_data_types(src_dt, diff_wei_dt,
-                                   data_type::undef, src_dt, f32),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_CONV(set_default_alg_kind(alg_kind::convolution_direct),
-                    VERBOSE_BAD_ALGORITHM);
-            VDISPATCH_CONV(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "");
-            VDISPATCH_CONV(
-                    attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
-            VDISPATCH_CONV(
-                    IMPLICATION(this->with_bias(),
-                            utils::one_of(
-                                    this->desc()->diff_bias_desc.data_type, f32,
-                                    bf16)),
-                    VERBOSE_UNSUPPORTED_BIAS_CFG);
-
-            const int max_threads
-                    = dnnl_in_parallel() ? 1 : dnnl_get_max_threads();
-
-            // TODO: make `init_conf` assign initialized object to `jcp_`
-            using jit_uni_dw_conv_bwd_weights_kernel_inst
-                    = jit_uni_dw_conv_bwd_weights_kernel_t<isa>;
-            CHECK(jit_uni_dw_conv_bwd_weights_kernel_inst::init_conf(jcp_,
-                    *desc(), src_md_, diff_weights_md_, diff_bias_md_,
-                    diff_dst_md_, max_threads));
-
-            auto scratchpad = scratchpad_registry().registrar();
-            jit_uni_dw_conv_bwd_weights_kernel_t<isa>::init_scratchpad(
-                    scratchpad, jcp_);
-
-            return status::success;
-        }
-
         jit_conv_conf_t jcp_ = utils::zero<decltype(jcp_)>();
+
+    protected:
+        status_t init(const engine_t *engine, cpu_isa_t isa);
     };
-    jit_uni_dw_convolution_bwd_weights_t(const pd_t *apd);
+
+    explicit jit_uni_dw_convolution_bwd_weights_base_t(const pd_t *apd);
 
     status_t init(engine_t *engine) override {
-        CHECK(safe_ptr_assign(kernel_,
-                new jit_uni_dw_conv_bwd_weights_kernel_t<isa>(pd()->jcp_)));
+        CHECK(safe_ptr_assign(
+                kernel_, new jit_uni_dw_conv_bwd_weights_kernel_t(pd()->jcp_)));
         CHECK(kernel_->create_kernel());
 
         const auto jcp = &pd()->jcp_;
@@ -256,7 +187,26 @@ private:
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
 
     std::unique_ptr<cpu_accumulator_1d_t<data_type::f32>> acc_ker_;
-    std::unique_ptr<jit_uni_dw_conv_bwd_weights_kernel_t<isa>> kernel_;
+    std::unique_ptr<jit_uni_dw_conv_bwd_weights_kernel_t> kernel_;
+};
+
+template <cpu_isa_t isa>
+struct jit_uni_dw_convolution_bwd_weights_t
+    : public jit_uni_dw_convolution_bwd_weights_base_t {
+    struct pd_t : public jit_uni_dw_convolution_bwd_weights_base_t::pd_t {
+        using base_pd_t = jit_uni_dw_convolution_bwd_weights_base_t::pd_t;
+        using base_pd_t::base_pd_t;
+
+        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit_dw:", jcp_.isa, ""),
+                jit_uni_dw_convolution_bwd_weights_t);
+
+        status_t init(const engine_t *engine) {
+            return base_pd_t::init(engine, isa);
+        }
+    };
+
+    explicit jit_uni_dw_convolution_bwd_weights_t(const pd_t *apd)
+        : jit_uni_dw_convolution_bwd_weights_base_t(apd) {}
 };
 
 } // namespace x64

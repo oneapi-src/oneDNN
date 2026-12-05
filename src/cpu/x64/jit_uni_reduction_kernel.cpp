@@ -34,19 +34,19 @@ static const bcast_set_t &get_supported_postops_bcast_strategies() {
     return supported_strategies;
 }
 
-template <cpu_isa_t isa, typename Vmm>
-jit_uni_reduction_kernel_t<isa, Vmm>::jit_uni_reduction_kernel_t(
+template <typename Vmm>
+jit_uni_reduction_kernel_t<Vmm>::jit_uni_reduction_kernel_t(
         const jit_reduction_conf_t &conf, const memory_desc_t *dst_md)
     : jit_uni_reduction_kernel_base_t(conf)
     , load_tail_size_(conf.reduce_size % simd_w_)
-    , io_load_(this, isa, conf_.src_type, {false},
+    , io_load_(this, conf.isa, conf_.src_type, {false},
               io::io_tail_conf_t {simd_w_, load_tail_size_, k_tail_load_mask_,
                       vmm_tail_load_mask_.getIdx(), reg_tmp_},
               io::io_emu_bf16_conf_t {vmm_bf16_emu_1_, vmm_bf16_emu_2_,
                       vmm_bf16_emu_3_, reg_tmp_, vmm_bf16_emu_4_},
               io::io_saturation_conf_t {vmm_zero_saturation_.getIdx(),
                       vmm_saturation_ubound_.getIdx(), reg_tmp_})
-    , io_store_(this, isa, conf_.dst_type, {false},
+    , io_store_(this, conf.isa, conf_.dst_type, {false},
               io::io_tail_conf_t {simd_w_, store_tail_size_, k_tail_store_mask_,
                       vmm_tail_store_mask_.getIdx(), reg_tmp_},
               io::io_emu_bf16_conf_t {vmm_bf16_emu_1_, vmm_bf16_emu_2_,
@@ -58,8 +58,8 @@ jit_uni_reduction_kernel_t<isa, Vmm>::jit_uni_reduction_kernel_t(
     if (conf_.with_postops) init_post_ops_injector(dst_md);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::init_acc() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::init_acc() {
     using namespace alg_kind;
     using namespace nstl;
 
@@ -82,8 +82,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::init_acc() {
     uni_vbroadcastss(vmm_acc_, xmm_tmp_);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::init_compute_op() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::init_compute_op() {
     using namespace alg_kind;
     switch (conf_.alg) {
         case reduction_max:
@@ -111,8 +111,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::init_compute_op() {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::init_compute_scalar_op() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::init_compute_scalar_op() {
     using namespace alg_kind;
 
     switch (conf_.alg) {
@@ -145,8 +145,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::init_compute_scalar_op() {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::init_post_ops_injector(
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::init_post_ops_injector(
         const memory_desc_t *dst_md) {
     const memory_desc_wrapper dst_d(*dst_md);
 
@@ -169,8 +169,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::init_post_ops_injector(
                     /* inject_sum = */ conf_.with_sum);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_zmm_to_ymm(
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce_zmm_to_ymm(
         const Xmm &acc, const Xmm &tmp) {
     const Zmm zmm_acc(acc.getIdx());
     const Ymm ymm_acc(acc.getIdx());
@@ -179,8 +179,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_zmm_to_ymm(
     compute_op_(ymm_acc, ymm_to_acc);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_ymm_to_xmm(
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce_ymm_to_xmm(
         const Xmm &acc, const Xmm &tmp) {
     const Ymm ymm_acc(acc.getIdx());
     const Xmm xmm_acc(acc.getIdx());
@@ -189,8 +189,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_ymm_to_xmm(
     compute_op_(xmm_acc, xmm_to_acc);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_xmm_to_scalar(const Xmm &acc,
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce_xmm_to_scalar(const Xmm &acc,
         const Xmm &tmp, const std::size_t number_of_values_to_reduce) {
     assert(number_of_values_to_reduce <= number_of_f32_in_xmm_);
 
@@ -207,8 +207,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_xmm_to_scalar(const Xmm &acc,
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_ymm_to_scalar(
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce_ymm_to_scalar(
         const Xbyak::Xmm &acc, const Xbyak::Xmm &tmp1, const Xbyak::Xmm &tmp2,
         const std::size_t number_of_values_to_reduce) {
     assert(number_of_values_to_reduce <= number_of_f32_in_ymm_);
@@ -232,8 +232,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_ymm_to_scalar(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_vmm_to_scalar(
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce_vmm_to_scalar(
         const Xbyak::Xmm &acc, const Xbyak::Xmm &tmp1, const Xbyak::Xmm &tmp2,
         const Xbyak::Xmm &tmp3, const std::size_t number_of_values_to_reduce) {
     assert(number_of_values_to_reduce <= number_of_f32_in_zmm_);
@@ -263,8 +263,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_vmm_to_scalar(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_ne_convert_xf16() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce_ne_convert_xf16() {
     Label label_work_begin, label_work_tail_begin, label_work_tail_end;
 
     L(label_work_begin);
@@ -304,8 +304,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_ne_convert_xf16() {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_base() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce_base() {
     Label label_work_begin, label_work_end;
 
     L(label_work_begin);
@@ -330,24 +330,24 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::reduce_base() {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::reduce() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::reduce() {
     if (utils::one_of(conf_.src_type, data_type::bf16, data_type::f16)
-            && isa == avx2_vnni_2)
+            && conf_.isa == avx2_vnni_2)
         reduce_ne_convert_xf16();
     else
         reduce_base();
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::load_params() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::load_params() {
     mov(reg_src_, ptr[reg_param_ + GET_OFF(src)]);
     mov(reg_dst_, ptr[reg_param_ + GET_OFF(dst)]);
     mov(reg_work_, conf_.reduce_size / simd_w_);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::apply_postops(const int data_idx) {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::apply_postops(const int data_idx) {
     binary_injector::rhs_arg_dynamic_params_t rhs_arg_params;
 
     // Sum post-op requires binary parameters to be set.
@@ -359,8 +359,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::apply_postops(const int data_idx) {
     postops_injector_->compute_vector(data_idx, rhs_arg_params);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::finalize() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::finalize() {
     if (conf_.reduce_size > load_tail_size_) {
         reduce_vmm_to_scalar(
                 vmm_acc_, vmm_tmp1_, vmm_tmp2_, vmm_tmp3_, simd_w_);
@@ -379,8 +379,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::finalize() {
     io_store_.store(vmm_acc_, ptr[reg_dst_], true);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_reduction_kernel_t<isa, Vmm>::generate() {
+template <typename Vmm>
+void jit_uni_reduction_kernel_t<Vmm>::generate() {
     preamble();
 
     io_store_.init_bf16();
@@ -400,11 +400,8 @@ void jit_uni_reduction_kernel_t<isa, Vmm>::generate() {
         postops_injector_->prepare_table(/* generate = */ true);
 }
 
-template struct jit_uni_reduction_kernel_t<avx512_core_fp16>;
-template struct jit_uni_reduction_kernel_t<avx512_core_bf16>;
-template struct jit_uni_reduction_kernel_t<avx512_core>;
-template struct jit_uni_reduction_kernel_t<avx2_vnni_2>;
-template struct jit_uni_reduction_kernel_t<avx2>;
+template struct jit_uni_reduction_kernel_t<Zmm>;
+template struct jit_uni_reduction_kernel_t<Ymm>;
 
 } // namespace x64
 } // namespace cpu

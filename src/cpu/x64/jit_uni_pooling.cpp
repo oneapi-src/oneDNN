@@ -647,24 +647,53 @@ void bwd_f32_accum_for_bf16_t::cvt_to_bf16_slice_3d(int ithr, bfloat16_t *dst,
 
 } // namespace jit_uni_pooling_utils
 
-template <cpu_isa_t isa>
-jit_uni_pooling_fwd_t<isa>::jit_uni_pooling_fwd_t(const pd_t *apd)
+status_t jit_uni_pooling_fwd_base_t::pd_t::init(
+        const engine_t *engine, cpu_isa_t isa) {
+    VDISPATCH_POOLING(is_fwd(), VERBOSE_BAD_PROPKIND);
+    VDISPATCH_POOLING(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "src");
+
+    const auto d_type = src_md()->data_type;
+    VDISPATCH_POOLING(d_type == dst_md()->data_type
+                    && jit_uni_pooling_utils::is_supported_dt(
+                            isa, d_type, /* is_fwd = */ true),
+            VERBOSE_UNSUPPORTED_DT);
+
+    VDISPATCH_POOLING(attr()->has_default_values(
+                              primitive_attr_t::skip_mask_t::post_ops, d_type),
+            VERBOSE_UNSUPPORTED_ATTR);
+    VDISPATCH_POOLING(!is_dilated(), VERBOSE_UNSUPPORTED_FEATURE,
+            "does not support dilations");
+    VDISPATCH_POOLING(
+            set_default_params() == status::success, VERBOSE_UNSUPPORTED_TAG);
+
+    const bool is_training = desc_.prop_kind == prop_kind::forward_training;
+    if (desc()->alg_kind == alg_kind::pooling_max && is_training)
+        init_default_ws();
+
+    CHECK(jit_uni_pool_kernel_utils::init_conf(jpp_, attr_, this, isa));
+    isa_ = isa;
+
+    auto scratchpad = scratchpad_registry().registrar();
+    jit_uni_pool_kernel_utils::init_scratchpad(jpp_, scratchpad);
+
+    return status::success;
+}
+
+jit_uni_pooling_fwd_base_t::jit_uni_pooling_fwd_base_t(const pd_t *apd)
     : primitive_t(apd), kernel_(nullptr), trans_ctx_(nullptr) {}
 
-template <cpu_isa_t isa>
-status_t jit_uni_pooling_fwd_t<isa>::init(engine_t *engine) {
+status_t jit_uni_pooling_fwd_base_t::init(engine_t *engine) {
 
     CHECK(safe_ptr_assign(kernel_,
-            new jit_uni_pool_kernel_t<isa>(
-                    pd()->jpp_, pd()->invariant_dst_md())));
+            jit_uni_pool_kernel_utils::create_kernel(
+                    pd()->jpp_, pd()->invariant_dst_md(), pd()->isa_)));
 
     if (pd()->jpp_.tag_kind == jit_memory_tag_kind_t::ncsp)
         CHECK(init_ncsp_trans_ctx());
     return kernel_->create_kernel();
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_pooling_fwd_t<isa>::init_ncsp_trans_ctx() {
+status_t jit_uni_pooling_fwd_base_t::init_ncsp_trans_ctx() {
     using namespace dnnl::impl;
     using namespace jit_uni_pooling_utils;
 
@@ -706,11 +735,9 @@ status_t jit_uni_pooling_fwd_t<isa>::init_ncsp_trans_ctx() {
     return trans_ctx_->create_kernel();
 }
 
-template <cpu_isa_t isa>
-jit_uni_pooling_fwd_t<isa>::~jit_uni_pooling_fwd_t() = default;
+jit_uni_pooling_fwd_base_t::~jit_uni_pooling_fwd_base_t() = default;
 
-template <cpu_isa_t isa>
-void jit_uni_pooling_fwd_t<isa>::execute_forward(const exec_ctx_t &ctx) const {
+void jit_uni_pooling_fwd_base_t::execute_forward(const exec_ctx_t &ctx) const {
     auto src = CTX_IN_MEM(const char *, DNNL_ARG_SRC);
     auto dst = CTX_OUT_MEM(char *, DNNL_ARG_DST);
     auto indices = CTX_OUT_MEM(char *, DNNL_ARG_WORKSPACE);
@@ -839,8 +866,7 @@ void jit_uni_pooling_fwd_t<isa>::execute_forward(const exec_ctx_t &ctx) const {
     }
 }
 
-template <cpu_isa_t isa>
-void jit_uni_pooling_fwd_t<isa>::execute_forward_3d(
+void jit_uni_pooling_fwd_base_t::execute_forward_3d(
         const exec_ctx_t &ctx) const {
     auto src = CTX_IN_MEM(const char *, DNNL_ARG_SRC);
     auto dst = CTX_OUT_MEM(char *, DNNL_ARG_DST);
@@ -996,15 +1022,42 @@ void jit_uni_pooling_fwd_t<isa>::execute_forward_3d(
     }
 }
 
-template <cpu_isa_t isa>
-jit_uni_pooling_bwd_t<isa>::jit_uni_pooling_bwd_t(const pd_t *apd)
+status_t jit_uni_pooling_bwd_base_t::pd_t::init(
+        const engine_t *engine, cpu_isa_t isa) {
+    VDISPATCH_POOLING(
+            set_default_params() == status::success, VERBOSE_UNSUPPORTED_TAG);
+    VDISPATCH_POOLING(!is_fwd(), VERBOSE_BAD_PROPKIND);
+    VDISPATCH_POOLING(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "src");
+    const auto d_type = diff_src_md()->data_type;
+    VDISPATCH_POOLING(d_type == diff_dst_md()->data_type
+                    && jit_uni_pooling_utils::is_supported_dt(
+                            isa, d_type, /* is_fwd = */ false),
+            VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_POOLING(attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
+    VDISPATCH_POOLING(!is_dilated(), VERBOSE_UNSUPPORTED_FEATURE,
+            "does not support dilations");
+
+    if (desc()->alg_kind == alg_kind::pooling_max) {
+        const auto ws_dt = hint_fwd_pd_->workspace_md()->data_type;
+        init_default_ws(ws_dt);
+        VDISPATCH_POOLING(compare_ws(hint_fwd_pd_), VERBOSE_WS_MISMATCH);
+    }
+
+    CHECK(jit_uni_pool_kernel_utils::init_conf(jpp_, attr_, this, isa));
+    isa_ = isa;
+
+    auto scratchpad = scratchpad_registry().registrar();
+    jit_uni_pool_kernel_utils::init_scratchpad(jpp_, scratchpad);
+
+    return status::success;
+}
+
+jit_uni_pooling_bwd_base_t::jit_uni_pooling_bwd_base_t(const pd_t *apd)
     : primitive_t(apd), kernel_(nullptr), trans_ctx_(nullptr) {}
 
-template <cpu_isa_t isa>
-jit_uni_pooling_bwd_t<isa>::~jit_uni_pooling_bwd_t() = default;
+jit_uni_pooling_bwd_base_t::~jit_uni_pooling_bwd_base_t() = default;
 
-template <cpu_isa_t isa>
-status_t jit_uni_pooling_bwd_t<isa>::init_ncsp_trans_ctx() {
+status_t jit_uni_pooling_bwd_base_t::init_ncsp_trans_ctx() {
     using namespace dnnl::impl;
     using namespace jit_uni_pooling_utils;
 
@@ -1048,18 +1101,16 @@ status_t jit_uni_pooling_bwd_t<isa>::init_ncsp_trans_ctx() {
     return trans_ctx_->create_kernel();
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_pooling_bwd_t<isa>::init(engine_t *engine) {
+status_t jit_uni_pooling_bwd_base_t::init(engine_t *engine) {
     CHECK(safe_ptr_assign(kernel_,
-            new jit_uni_pool_kernel_t<isa>(
-                    pd()->jpp_, pd()->invariant_dst_md())));
+            jit_uni_pool_kernel_utils::create_kernel(
+                    pd()->jpp_, pd()->invariant_dst_md(), pd()->isa_)));
     if (pd()->jpp_.tag_kind == jit_memory_tag_kind_t::ncsp)
         CHECK(init_ncsp_trans_ctx());
     return kernel_->create_kernel();
 }
 
-template <cpu_isa_t isa>
-void jit_uni_pooling_bwd_t<isa>::execute_backward(const char *diff_dst,
+void jit_uni_pooling_bwd_base_t::execute_backward(const char *diff_dst,
         const char *indices, char *diff_src, const exec_ctx_t &ctx) const {
 
     using namespace jit_uni_pooling_utils;
@@ -1198,8 +1249,7 @@ void jit_uni_pooling_bwd_t<isa>::execute_backward(const char *diff_dst,
     });
 }
 
-template <cpu_isa_t isa>
-void jit_uni_pooling_bwd_t<isa>::execute_backward_3d(const char *diff_dst,
+void jit_uni_pooling_bwd_base_t::execute_backward_3d(const char *diff_dst,
         const char *indices, char *diff_src, const exec_ctx_t &ctx) const {
     const memory_desc_wrapper diff_src_d(pd()->diff_src_md());
     const memory_desc_wrapper diff_dst_d(pd()->diff_dst_md());

@@ -46,10 +46,11 @@ cpu_isa_t get_io_isa(cpu_isa_t isa, data_type_t d_type) {
             : isa;
 }
 
-template <template <cpu_isa_t isa> class Derived, cpu_isa_t isa>
-jit_uni_lrn_kernel_t<Derived<isa>>::jit_uni_lrn_kernel_t(
-        data_type_t dt, const char *name)
+template <template <typename> class Derived, typename Vmm>
+jit_uni_lrn_kernel_t<Derived<Vmm>>::jit_uni_lrn_kernel_t(
+        data_type_t dt, cpu_isa_t isa, const char *name)
     : jit_generator_t(name, isa)
+    , isa_(isa)
     , dt_(dt)
     , emulate_bfloat_(dt == data_type::bf16 && !mayiuse(avx512_core_bf16)
               && is_superset(isa, avx512_core))
@@ -67,22 +68,22 @@ jit_uni_lrn_kernel_t<Derived<isa>>::jit_uni_lrn_kernel_t(
                       bf16_emu_reserv_3_, bf16_emu_scratch_,
                       bf16_emu_reserv_4_}) {}
 
-template <template <cpu_isa_t isa> class Derived, cpu_isa_t isa>
-jit_uni_lrn_kernel_t<Derived<isa>>::jit_uni_lrn_kernel_t(
-        data_type_t dt, const within_config_t &config, const char *name)
-    : jit_uni_lrn_kernel_t(dt, name) {
+template <template <typename> class Derived, typename Vmm>
+jit_uni_lrn_kernel_t<Derived<Vmm>>::jit_uni_lrn_kernel_t(data_type_t dt,
+        const within_config_t &config, cpu_isa_t isa, const char *name)
+    : jit_uni_lrn_kernel_t(dt, isa, name) {
     if (config.dat_tag == nhwc)
         single_pixel_offset_
                 = config.C * static_cast<int>(types::data_type_size(dt));
 }
 
-template <template <cpu_isa_t isa> class Derived, cpu_isa_t isa>
-jit_uni_lrn_kernel_t<Derived<isa>>::~jit_uni_lrn_kernel_t() = default;
+template <template <typename> class Derived, typename Vmm>
+jit_uni_lrn_kernel_t<Derived<Vmm>>::~jit_uni_lrn_kernel_t() = default;
 
-template <template <cpu_isa_t isa> class Derived, cpu_isa_t isa>
-void jit_uni_lrn_kernel_t<Derived<isa>>::within_loop(
+template <template <typename> class Derived, typename Vmm>
+void jit_uni_lrn_kernel_t<Derived<Vmm>>::within_loop(
         const within_config_t &config, int max_reg_blocks, prop_kind_t pk) {
-    const auto derived_ptr = static_cast<Derived<isa> *>(this);
+    const auto derived_ptr = static_cast<Derived<Vmm> *>(this);
 
     const int lower_bound = (config.size - 1) / 2,
               upper_bound = config.size - lower_bound - 1;
@@ -151,12 +152,12 @@ void jit_uni_lrn_kernel_t<Derived<isa>>::within_loop(
     }
 }
 
-template <template <cpu_isa_t isa> class Derived, cpu_isa_t isa>
-void jit_uni_lrn_kernel_t<Derived<isa>>::within_body_reg_blocked(int loop_count,
+template <template <typename> class Derived, typename Vmm>
+void jit_uni_lrn_kernel_t<Derived<Vmm>>::within_body_reg_blocked(int loop_count,
         int max_reg_blocks, int hoff, int Hoff, int woff, int Woff, int stride,
         prop_kind_t pk) {
 
-    const auto derived_ptr = static_cast<Derived<isa> *>(this);
+    const auto derived_ptr = static_cast<Derived<Vmm> *>(this);
     Label reg_block_compute_loop;
 
     const auto res = std::div(loop_count, max_reg_blocks);
@@ -177,8 +178,8 @@ void jit_uni_lrn_kernel_t<Derived<isa>>::within_body_reg_blocked(int loop_count,
     }
 }
 
-template <template <cpu_isa_t isa> class Derived, cpu_isa_t isa>
-void jit_uni_lrn_kernel_t<Derived<isa>>::load_constant(
+template <template <typename> class Derived, typename Vmm>
+void jit_uni_lrn_kernel_t<Derived<Vmm>>::load_constant(
         float constant, const Vmm &v_constant, const Xbyak::Xmm &x_constant) {
     this->mov(this->imm_addr64_, float2int(constant));
     this->uni_vmovq(x_constant, this->imm_addr64_);
@@ -187,8 +188,8 @@ void jit_uni_lrn_kernel_t<Derived<isa>>::load_constant(
 
 //////////////////////////////////////////////////////////////////////////////
 // forward kernel
-template <cpu_isa_t isa>
-void jit_uni_lrn_fwd_kernel_t<isa>::within_body(int hoff, int Hoff, int woff,
+template <typename Vmm>
+void jit_uni_lrn_fwd_kernel_t<Vmm>::within_body(int hoff, int Hoff, int woff,
         int Woff, int stride, prop_kind_t pk, const int reg_block,
         int pixel_offset) {
 
@@ -204,7 +205,7 @@ void jit_uni_lrn_fwd_kernel_t<isa>::within_body(int hoff, int Hoff, int woff,
             {Vmm(6), Vmm(11), Vmm(16), Vmm(21), Vmm(26)}};
     static const std::array<Vmm, 2> vtmp2 {{Vmm(12), Vmm(13)}};
     static const Vmm vaux = Vmm(14);
-    const bool has_ne_convert_xf16_support = isa == avx2_vnni_2
+    const bool has_ne_convert_xf16_support = this->isa_ == avx2_vnni_2
             && utils::one_of(this->dt_, data_type::bf16, data_type::f16);
 
     IRB_LOOP(this->uni_vxorps(vsum[irb], vsum[irb], vsum[irb]));
@@ -259,8 +260,8 @@ void jit_uni_lrn_fwd_kernel_t<isa>::within_body(int hoff, int Hoff, int woff,
             vdst[irb], this->ptr[dst_ + pixel_offset + irb_off], false));
 }
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_fwd_kernel_t<isa>::move_data_pointers(
+template <typename Vmm>
+void jit_uni_lrn_fwd_kernel_t<Vmm>::move_data_pointers(
         int pixel_count, prop_kind_t pk) {
 
     const int pixel_offset = this->single_pixel_offset_ * pixel_count;
@@ -272,18 +273,19 @@ void jit_uni_lrn_fwd_kernel_t<isa>::move_data_pointers(
     }
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_fwd_kernel_t<isa>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
-        const within_config_t &config, float A, float K, prop_kind_t pk)
-    : Base(dt, config, jit_name())
+template <typename Vmm>
+jit_uni_lrn_fwd_kernel_t<Vmm>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
+        const within_config_t &config, float A, float K, prop_kind_t pk,
+        cpu_isa_t isa)
+    : Base(dt, config, isa, jit_name())
     , config_(lrn_config_t::within_config)
     , within_config_(config)
     , alpha_(A)
     , k_(K)
     , pk_(pk) {}
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_fwd_kernel_t<isa>::generate(const within_config_t &config) {
+template <typename Vmm>
+void jit_uni_lrn_fwd_kernel_t<Vmm>::generate(const within_config_t &config) {
     this->preamble();
     if (this->emulate_bfloat_) this->io_.init_bf16();
 
@@ -300,26 +302,27 @@ void jit_uni_lrn_fwd_kernel_t<isa>::generate(const within_config_t &config) {
     this->load_constant(alpha_, valpha_, xalpha_);
     this->load_constant(k_, vk_, xk_);
 
-    static const int max_reg_blocks = is_superset(isa, avx512_core) ? 5
-            : is_superset(isa, avx2)                                ? 2
+    const int max_reg_blocks = is_superset(this->isa_, avx512_core) ? 5
+            : is_superset(this->isa_, avx2)                         ? 2
                                                                     : 1;
     this->within_loop(config, max_reg_blocks, pk_);
 
     this->postamble();
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_fwd_kernel_t<isa>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
-        const struct nchw8c_across_t &J, float A, float K, prop_kind_t pk)
-    : Base(dt, jit_name())
+template <typename Vmm>
+jit_uni_lrn_fwd_kernel_t<Vmm>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
+        const struct nchw8c_across_t &J, float A, float K, prop_kind_t pk,
+        cpu_isa_t isa)
+    : Base(dt, isa, jit_name())
     , config_(lrn_config_t::nchw8c_across)
     , nchw8c_across_(J)
     , alpha_(A)
     , k_(K)
     , pk_(pk) {}
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_fwd_kernel_t<isa>::generate(const nchw8c_across_t &J) {
+template <typename Vmm>
+void jit_uni_lrn_fwd_kernel_t<Vmm>::generate(const nchw8c_across_t &J) {
     const Xbyak::Reg64 &t = this->rsp;
     const Xbyak::Reg64 &hw = this->r9;
     const Xbyak::Xmm &xsrc_prev = this->xmm2;
@@ -407,18 +410,19 @@ void jit_uni_lrn_fwd_kernel_t<isa>::generate(const nchw8c_across_t &J) {
     this->postamble();
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_fwd_kernel_t<isa>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
-        const struct nhwc_across_t &J, float A, float K, prop_kind_t pk)
-    : Base(dt, jit_name())
+template <typename Vmm>
+jit_uni_lrn_fwd_kernel_t<Vmm>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
+        const struct nhwc_across_t &J, float A, float K, prop_kind_t pk,
+        cpu_isa_t isa)
+    : Base(dt, isa, jit_name())
     , config_(lrn_config_t::nhwc_across)
     , nhwc_across_(J)
     , alpha_(A)
     , k_(K)
     , pk_(pk) {}
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_fwd_kernel_t<isa>::generate(const nhwc_across_t &J) {
+template <typename Vmm>
+void jit_uni_lrn_fwd_kernel_t<Vmm>::generate(const nhwc_across_t &J) {
     static const uint32_t mask[] = {0, 0, 0x80000000, 0x80000000, 0x80000000,
             0x80000000, 0x80000000, 0x80000000, 0x80000000, 0, 0};
 
@@ -530,8 +534,8 @@ void jit_uni_lrn_fwd_kernel_t<isa>::generate(const nhwc_across_t &J) {
     this->postamble();
 }
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_fwd_kernel_t<isa>::nchw_body(int tail, int HW, prop_kind_t pk,
+template <typename Vmm>
+void jit_uni_lrn_fwd_kernel_t<Vmm>::nchw_body(int tail, int HW, prop_kind_t pk,
         Xbyak::Ymm ymask, Xbyak::Ymm ya, Xbyak::Ymm yb, Xbyak::Ymm yc,
         Xbyak::Ymm yd, Xbyak::Ymm ye, Xbyak::Ymm ysum) {
     const Xbyak::Ymm &ydst = this->ymm14;
@@ -567,18 +571,18 @@ void jit_uni_lrn_fwd_kernel_t<isa>::nchw_body(int tail, int HW, prop_kind_t pk,
     this->vmovups(yd, ye);
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_fwd_kernel_t<isa>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
-        const nchw_across_t &J, float A, float K, prop_kind_t pk)
-    : Base(dt, jit_name())
+template <typename Vmm>
+jit_uni_lrn_fwd_kernel_t<Vmm>::jit_uni_lrn_fwd_kernel_t(data_type_t dt,
+        const nchw_across_t &J, float A, float K, prop_kind_t pk, cpu_isa_t isa)
+    : Base(dt, isa, jit_name())
     , config_(lrn_config_t::nchw_across)
     , nchw_across_(J)
     , alpha_(A)
     , k_(K)
     , pk_(pk) {}
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_fwd_kernel_t<isa>::generate(const nchw_across_t &J) {
+template <typename Vmm>
+void jit_uni_lrn_fwd_kernel_t<Vmm>::generate(const nchw_across_t &J) {
     static const uint32_t mask[]
             = {0x80000000, 0x80000000, 0x80000000, 0x80000000, 0x80000000,
                     0x80000000, 0x80000000, 0, 0, 0, 0, 0, 0, 0};
@@ -657,22 +661,23 @@ void jit_uni_lrn_fwd_kernel_t<isa>::generate(const nchw_across_t &J) {
     this->postamble();
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_fwd_kernel_t<isa>::~jit_uni_lrn_fwd_kernel_t() = default;
+template <typename Vmm>
+jit_uni_lrn_fwd_kernel_t<Vmm>::~jit_uni_lrn_fwd_kernel_t() = default;
 
 //////////////////////////////////////////////////////////////////////////////
 // backward kernel
-template <cpu_isa_t isa>
-jit_uni_lrn_bwd_kernel_t<isa>::jit_uni_lrn_bwd_kernel_t(data_type_t dt,
-        const nchw8c_across_t &J, float A, float B, int use_h_parallel)
-    : Base(dt, jit_name())
+template <typename Vmm>
+jit_uni_lrn_bwd_kernel_t<Vmm>::jit_uni_lrn_bwd_kernel_t(data_type_t dt,
+        const nchw8c_across_t &J, float A, float B, int use_h_parallel,
+        cpu_isa_t isa)
+    : Base(dt, isa, jit_name())
     , config_(lrn_config_t::nchw8c_across)
     , nchw8c_across_(J)
     , nalphabeta_(-2 * A * B)
     , use_h_parallelizm_(use_h_parallel) {}
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_bwd_kernel_t<isa>::generate(const nchw8c_across_t &J) {
+template <typename Vmm>
+void jit_uni_lrn_bwd_kernel_t<Vmm>::generate(const nchw8c_across_t &J) {
 
     const Xbyak::Reg64 &t = this->rsp;
     const Xbyak::Reg64 &hw = this->r10;
@@ -799,17 +804,17 @@ void jit_uni_lrn_bwd_kernel_t<isa>::generate(const nchw8c_across_t &J) {
     this->postamble();
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_bwd_kernel_t<isa>::jit_uni_lrn_bwd_kernel_t(
-        data_type_t dt, const within_config_t &config, float A, float B)
-    : Base(dt, config, jit_name())
+template <typename Vmm>
+jit_uni_lrn_bwd_kernel_t<Vmm>::jit_uni_lrn_bwd_kernel_t(data_type_t dt,
+        const within_config_t &config, float A, float B, cpu_isa_t isa)
+    : Base(dt, config, isa, jit_name())
     , config_(lrn_config_t::within_config)
     , within_config_(config)
     , nalphabeta_(-2.0f * A * B)
     , use_h_parallelizm_(0) {}
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_bwd_kernel_t<isa>::generate(const within_config_t &config) {
+template <typename Vmm>
+void jit_uni_lrn_bwd_kernel_t<Vmm>::generate(const within_config_t &config) {
 
     this->preamble();
     if (this->bf16_emu_) this->bf16_emu_->init_vcvtneps2bf16();
@@ -824,14 +829,14 @@ void jit_uni_lrn_bwd_kernel_t<isa>::generate(const within_config_t &config) {
 #undef GET_OFF
     this->load_constant(nalphabeta_, vnalphabeta_, xnalphabeta_);
 
-    static const int max_reg_blocks = is_superset(isa, avx512_core) ? 4 : 2;
+    const int max_reg_blocks = is_superset(this->isa_, avx512_core) ? 4 : 2;
     this->within_loop(config, max_reg_blocks, prop_kind::backward);
 
     this->postamble();
 }
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_bwd_kernel_t<isa>::within_body(int hoff, int Hoff, int woff,
+template <typename Vmm>
+void jit_uni_lrn_bwd_kernel_t<Vmm>::within_body(int hoff, int Hoff, int woff,
         int Woff, int stride, prop_kind_t pk, const int reg_block,
         int pixel_offset) {
 
@@ -886,8 +891,8 @@ void jit_uni_lrn_bwd_kernel_t<isa>::within_body(int hoff, int Hoff, int woff,
             a[irb], this->ptr[diffsrc_ + pixel_offset + irb_off], false));
 }
 
-template <cpu_isa_t isa>
-void jit_uni_lrn_bwd_kernel_t<isa>::move_data_pointers(
+template <typename Vmm>
+void jit_uni_lrn_bwd_kernel_t<Vmm>::move_data_pointers(
         int pixel_count, prop_kind_t pk) {
     const int pixel_offset = this->single_pixel_offset_ * pixel_count;
     this->add(src_, pixel_offset);
@@ -897,23 +902,17 @@ void jit_uni_lrn_bwd_kernel_t<isa>::move_data_pointers(
     this->add(bwd_intermediate_res_, pixel_offset);
 }
 
-template class jit_uni_lrn_fwd_kernel_t<avx2>;
-template class jit_uni_lrn_fwd_kernel_t<avx2_vnni_2>;
-template class jit_uni_lrn_fwd_kernel_t<avx512_core>;
-template class jit_uni_lrn_fwd_kernel_t<avx512_core_fp16>;
+template class jit_uni_lrn_fwd_kernel_t<Ymm>;
+template class jit_uni_lrn_fwd_kernel_t<Zmm>;
 
-template class jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<avx2>>;
-template class jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<avx2_vnni_2>>;
-template class jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<avx512_core>>;
-template class jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<avx512_core_fp16>>;
+template class jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<Ymm>>;
+template class jit_uni_lrn_kernel_t<jit_uni_lrn_fwd_kernel_t<Zmm>>;
 
-template class jit_uni_lrn_bwd_kernel_t<avx512_core_fp16>;
-template class jit_uni_lrn_bwd_kernel_t<avx512_core>;
-template class jit_uni_lrn_bwd_kernel_t<avx2>;
+template class jit_uni_lrn_bwd_kernel_t<Ymm>;
+template class jit_uni_lrn_bwd_kernel_t<Zmm>;
 
-template class jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<avx2>>;
-template class jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<avx512_core>>;
-template class jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<avx512_core_fp16>>;
+template class jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<Ymm>>;
+template class jit_uni_lrn_kernel_t<jit_uni_lrn_bwd_kernel_t<Zmm>>;
 
 } // namespace x64
 } // namespace cpu

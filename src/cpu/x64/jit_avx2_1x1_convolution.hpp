@@ -281,7 +281,7 @@ struct jit_avx2_1x1_convolution_fwd_t : public primitive_t {
                     dw_conv_buffer_size_,
                     types::data_type_size(dw_conv_pd_->src_md()->data_type));
 
-            dw_conv_kernel_t<avx2>::init_scratchpad(dw_scratchpad, *jcp_dw);
+            dw_conv_kernel_t::init_scratchpad(dw_scratchpad, *jcp_dw);
 
             return status::success;
         }
@@ -300,8 +300,7 @@ struct jit_avx2_1x1_convolution_fwd_t : public primitive_t {
         CHECK(init_rtus_driver<avx2>(this));
         if (pd()->jcp_.with_dw_conv) {
             CHECK(safe_ptr_assign(kernel_dw_avx2,
-                    new dw_conv_kernel_t<avx2>(
-                            *(pd()->jcp_dw_), *pd()->dst_md(0))));
+                    new dw_conv_kernel_t(*(pd()->jcp_dw_), *pd()->dst_md(0))));
             CHECK(kernel_dw_avx2->create_kernel());
         }
 
@@ -328,10 +327,9 @@ private:
     std::unique_ptr<jit_avx2_1x1_conv_kernel_f32_t> kernel_;
     std::unique_ptr<rtus_driver_t<avx2>> rtus_driver_;
 
-    template <cpu_isa_t isa>
-    using dw_conv_kernel_t = jit_uni_dw_conv_fwd_kernel_t<isa>;
+    using dw_conv_kernel_t = jit_uni_dw_conv_fwd_kernel_t;
 
-    std::unique_ptr<dw_conv_kernel_t<avx2>> kernel_dw_avx2;
+    std::unique_ptr<dw_conv_kernel_t> kernel_dw_avx2;
 };
 
 struct jit_avx2_1x1_convolution_bwd_data_t : public primitive_t {

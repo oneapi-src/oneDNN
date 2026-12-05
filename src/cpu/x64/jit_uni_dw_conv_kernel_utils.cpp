@@ -25,12 +25,8 @@ namespace x64 {
 
 using namespace data_type;
 
-template <cpu_isa_t isa>
-jit_uni_dw_conv_fwd_kernel_t<isa>::jit_uni_dw_conv_fwd_kernel_t(
+jit_uni_dw_conv_fwd_kernel_t::jit_uni_dw_conv_fwd_kernel_t(
         const jit_conv_conf_t &ajcp, const memory_desc_t &dst_md) {
-    // `jit_uni_dw_conv_fwd_kernel_f32_t` exists only for avx2 and avx512_core,
-    // and avx512_core_fp16 is a superset of the latter.
-    constexpr cpu_isa_t f32_isa = isa == avx2 ? avx2 : avx512_core;
     switch (ajcp.src_dt) {
         case bf16:
             ker_ = utils::make_unique<jit_avx512_dw_conv_fwd_kernel_bf16_t>(
@@ -41,17 +37,23 @@ jit_uni_dw_conv_fwd_kernel_t<isa>::jit_uni_dw_conv_fwd_kernel_t(
                     ajcp, dst_md);
             break;
         default:
-            ker_ = utils::make_unique<
-                    jit_uni_dw_conv_fwd_kernel_f32_t<f32_isa>>(ajcp, dst_md);
+            // `jit_uni_dw_conv_fwd_kernel_f32_t` exists only for avx2 and
+            // avx512_core, and avx512_core_fp16 is a superset of the latter.
+            if (is_superset(ajcp.isa, avx512_core))
+                ker_ = utils::make_unique<
+                        jit_uni_dw_conv_fwd_kernel_f32_t<avx512_core>>(
+                        ajcp, dst_md);
+            else
+                ker_ = utils::make_unique<
+                        jit_uni_dw_conv_fwd_kernel_f32_t<avx2>>(ajcp, dst_md);
             break;
     }
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_dw_conv_fwd_kernel_t<isa>::init_conf(jit_conv_conf_t &jcp,
+status_t jit_uni_dw_conv_fwd_kernel_t::init_conf(jit_conv_conf_t &jcp,
         const convolution_desc_t &cd, memory_desc_t &src_md,
         memory_desc_t &weights_md, memory_desc_t &bias_md,
-        memory_desc_t &dst_md, primitive_attr_t &attr) {
+        memory_desc_t &dst_md, primitive_attr_t &attr, cpu_isa_t isa) {
 
     using namespace dnnl::impl::format_tag;
     using namespace dnnl::impl::utils;
@@ -291,8 +293,7 @@ status_t jit_uni_dw_conv_fwd_kernel_t<isa>::init_conf(jit_conv_conf_t &jcp,
     return status::success;
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_conv_fwd_kernel_t<isa>::init_scratchpad(
+void jit_uni_dw_conv_fwd_kernel_t::init_scratchpad(
         memory_tracking::registrar_t &scratchpad, const jit_conv_conf_t &jcp) {
     using namespace dnnl::impl::memory_tracking::names;
     if (jcp.bia_dt == data_type::bf16)
@@ -303,8 +304,7 @@ void jit_uni_dw_conv_fwd_kernel_t<isa>::init_scratchpad(
         scratchpad.book<float>(key_conv_padded_bias, jcp.oc);
 }
 
-template <cpu_isa_t isa>
-jit_uni_dw_conv_bwd_data_kernel_t<isa>::jit_uni_dw_conv_bwd_data_kernel_t(
+jit_uni_dw_conv_bwd_data_kernel_t::jit_uni_dw_conv_bwd_data_kernel_t(
         const jit_conv_conf_t &ajcp) {
     switch (ajcp.ddst_dt) {
         case bf16:
@@ -312,16 +312,20 @@ jit_uni_dw_conv_bwd_data_kernel_t<isa>::jit_uni_dw_conv_bwd_data_kernel_t(
                     jit_avx512_dw_conv_bwd_data_kernel_bf16_t>(ajcp);
             break;
         default:
-            ker_ = utils::make_unique<
-                    jit_uni_dw_conv_bwd_data_kernel_f32_t<isa>>(ajcp);
+            if (is_superset(ajcp.isa, avx512_core))
+                ker_ = utils::make_unique<
+                        jit_uni_dw_conv_bwd_data_kernel_f32_t<avx512_core>>(
+                        ajcp);
+            else
+                ker_ = utils::make_unique<
+                        jit_uni_dw_conv_bwd_data_kernel_f32_t<avx2>>(ajcp);
             break;
     }
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_dw_conv_bwd_data_kernel_t<isa>::init_conf(jit_conv_conf_t &jcp,
+status_t jit_uni_dw_conv_bwd_data_kernel_t::init_conf(jit_conv_conf_t &jcp,
         const convolution_desc_t &cd, memory_desc_t &diff_src_md,
-        memory_desc_t &weights_md, memory_desc_t &diff_dst_md) {
+        memory_desc_t &weights_md, memory_desc_t &diff_dst_md, cpu_isa_t isa) {
     using namespace dnnl::impl::format_tag;
     using namespace dnnl::impl::utils;
 
@@ -489,15 +493,13 @@ status_t jit_uni_dw_conv_bwd_data_kernel_t<isa>::init_conf(jit_conv_conf_t &jcp,
     return status::success;
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_conv_bwd_data_kernel_t<isa>::init_scratchpad(
+void jit_uni_dw_conv_bwd_data_kernel_t::init_scratchpad(
         memory_tracking::registrar_t &scratchpad, const jit_conv_conf_t &jcp) {
     UNUSED(scratchpad);
     UNUSED(jcp);
 }
 
-template <cpu_isa_t isa>
-jit_uni_dw_conv_bwd_weights_kernel_t<isa>::jit_uni_dw_conv_bwd_weights_kernel_t(
+jit_uni_dw_conv_bwd_weights_kernel_t::jit_uni_dw_conv_bwd_weights_kernel_t(
         const jit_conv_conf_t &ajcp) {
     switch (ajcp.src_dt) {
         case bf16:
@@ -505,17 +507,21 @@ jit_uni_dw_conv_bwd_weights_kernel_t<isa>::jit_uni_dw_conv_bwd_weights_kernel_t(
                     jit_avx512_dw_conv_bwd_weights_kernel_bf16_t>(ajcp);
             break;
         default:
-            ker_ = utils::make_unique<
-                    jit_uni_dw_conv_bwd_weights_kernel_f32_t<isa>>(ajcp);
+            if (is_superset(ajcp.isa, avx512_core))
+                ker_ = utils::make_unique<
+                        jit_uni_dw_conv_bwd_weights_kernel_f32_t<avx512_core>>(
+                        ajcp);
+            else
+                ker_ = utils::make_unique<
+                        jit_uni_dw_conv_bwd_weights_kernel_f32_t<avx2>>(ajcp);
             break;
     }
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_dw_conv_bwd_weights_kernel_t<isa>::init_conf(
-        jit_conv_conf_t &jcp, const convolution_desc_t &cd,
-        memory_desc_t &src_md, memory_desc_t &diff_weights_md,
-        memory_desc_t &diff_bias_md, memory_desc_t &diff_dst_md, int nthreads) {
+status_t jit_uni_dw_conv_bwd_weights_kernel_t::init_conf(jit_conv_conf_t &jcp,
+        const convolution_desc_t &cd, memory_desc_t &src_md,
+        memory_desc_t &diff_weights_md, memory_desc_t &diff_bias_md,
+        memory_desc_t &diff_dst_md, int nthreads, cpu_isa_t isa) {
     using namespace dnnl::impl::format_tag;
     using namespace dnnl::impl::utils;
 
@@ -659,7 +665,7 @@ status_t jit_uni_dw_conv_bwd_weights_kernel_t<isa>::init_conf(
     // TODO: enable 'is_fast_depthwise' for bf16 if it offers performance
     // improvement.
     jcp.is_fast_depthwise = !is_bf16 && is_data_layout_nxc;
-    constexpr int max_reg_idx = isa == avx512_core ? 31 : 15;
+    const int max_reg_idx = isa == avx512_core ? 31 : 15;
     // Note: anything larger than 4 didn't show significant speedup
     const int max_isa_unroll = jcp.is_fast_depthwise ? 4 : 1;
     int max_ch_unroll = static_cast<int>(
@@ -698,8 +704,7 @@ status_t jit_uni_dw_conv_bwd_weights_kernel_t<isa>::init_conf(
     return status::success;
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_conv_bwd_weights_kernel_t<isa>::init_scratchpad(
+void jit_uni_dw_conv_bwd_weights_kernel_t::init_scratchpad(
         memory_tracking::registrar_t &scratchpad, const jit_conv_conf_t &jcp) {
     using namespace dnnl::impl::memory_tracking::names;
 
@@ -747,8 +752,7 @@ void jit_uni_dw_conv_bwd_weights_kernel_t<isa>::init_scratchpad(
         scratchpad.book<float>(key_conv_bias_bf16_convert_wsp, jcp.ngroups);
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_conv_bwd_weights_kernel_t<isa>::balance(
+void jit_uni_dw_conv_bwd_weights_kernel_t::balance(
         jit_conv_conf_t &jcp, int nthreads) {
     jcp.nthr_oh = jcp.nthr_g = jcp.nthr_mb = 1;
     if (jcp.harness == harness_mb_reduction) {
@@ -778,8 +782,7 @@ void jit_uni_dw_conv_bwd_weights_kernel_t<isa>::balance(
     }
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_conv_bwd_weights_kernel_t<isa>::partition_nthr_nxc(
+void jit_uni_dw_conv_bwd_weights_kernel_t::partition_nthr_nxc(
         jit_conv_conf_t &jcp, int nthreads, bool prioritize_threading) {
 
     /* Explore thread partitioning space across 'nb_ch', 'mb' and 'nb_oh'
@@ -899,16 +902,6 @@ void jit_uni_dw_conv_bwd_weights_kernel_t<isa>::partition_nthr_nxc(
     }
 }
 
-REG_AVX512_ISA(template struct jit_uni_dw_conv_fwd_kernel_t<avx512_core_fp16>);
-REG_AVX512_ISA(template struct jit_uni_dw_conv_fwd_kernel_t<avx512_core>);
-REG_AVX2_ISA(template struct jit_uni_dw_conv_fwd_kernel_t<avx2>);
-
-REG_AVX512_ISA(template struct jit_uni_dw_conv_bwd_data_kernel_t<avx512_core>);
-REG_AVX2_ISA(template struct jit_uni_dw_conv_bwd_data_kernel_t<avx2>);
-
-REG_AVX512_ISA(
-        template struct jit_uni_dw_conv_bwd_weights_kernel_t<avx512_core>);
-REG_AVX2_ISA(template struct jit_uni_dw_conv_bwd_weights_kernel_t<avx2>);
 } // namespace x64
 } // namespace cpu
 } // namespace impl

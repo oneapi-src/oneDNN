@@ -615,77 +615,24 @@ binary_kernel_t *create_binary_kernel(
     const auto blk_size = src0_d.blocking_desc().inner_blks[0];
     const auto is_plain_layout = src0_d.is_plain();
     switch (conf.isa) {
-        case avx512_core_fp16: {
-            if (blk_size == 16 || is_plain_layout) {
-                using kernel_t
-                        = jit_uni_binary_kernel_t<avx512_core_fp16, Xbyak::Zmm>;
-                return new kernel_t(pd, conf, tail_kernel);
-            } else if (blk_size == 8) {
-                using kernel_t
-                        = jit_uni_binary_kernel_t<avx512_core_fp16, Xbyak::Ymm>;
-                return new kernel_t(pd, conf, tail_kernel);
-            }
-            break;
-        }
-        case avx512_core_bf16: {
-            if (blk_size == 16 || is_plain_layout) {
-                if (conf.is_i8) {
-                    using kernel_t
-                            = jit_uni_binary_kernel_t<avx512_core, Xbyak::Zmm>;
-                    return new kernel_t(pd, conf, false);
-                } else {
-                    using kernel_t = jit_uni_binary_kernel_t<avx512_core_bf16,
-                            Xbyak::Zmm>;
-                    return new kernel_t(pd, conf, tail_kernel);
-                }
-            } else if (blk_size == 8) {
-                if (conf.is_i8) {
-                    using kernel_t
-                            = jit_uni_binary_kernel_t<avx512_core, Xbyak::Ymm>;
-                    return new kernel_t(pd, conf, false);
-                } else {
-                    using kernel_t = jit_uni_binary_kernel_t<avx512_core_bf16,
-                            Xbyak::Ymm>;
-                    return new kernel_t(pd, conf, tail_kernel);
-                }
-            }
-            break;
-        }
+        case avx512_core_fp16:
+        case avx512_core_bf16:
         case avx512_core: {
+            const bool use_tail_kernel = tail_kernel
+                    && (conf.isa == avx512_core_fp16 || !conf.is_i8);
             if (blk_size == 16 || is_plain_layout) {
-                if (conf.is_i8) {
-                    using kernel_t
-                            = jit_uni_binary_kernel_t<avx512_core, Xbyak::Zmm>;
-                    return new kernel_t(pd, conf, false);
-                } else {
-                    using kernel_t
-                            = jit_uni_binary_kernel_t<avx512_core, Xbyak::Zmm>;
-                    return new kernel_t(pd, conf, tail_kernel);
-                }
+                using kernel_t = jit_uni_binary_kernel_t<Xbyak::Zmm>;
+                return new kernel_t(pd, conf, use_tail_kernel);
             } else if (blk_size == 8) {
-                if (conf.is_i8) {
-                    using kernel_t
-                            = jit_uni_binary_kernel_t<avx512_core, Xbyak::Ymm>;
-                    return new kernel_t(pd, conf, false);
-                } else {
-                    using kernel_t
-                            = jit_uni_binary_kernel_t<avx512_core, Xbyak::Ymm>;
-                    return new kernel_t(pd, conf, tail_kernel);
-                }
+                using kernel_t = jit_uni_binary_kernel_t<Xbyak::Ymm>;
+                return new kernel_t(pd, conf, use_tail_kernel);
             }
             break;
         }
-        case avx2_vnni_2: {
-            if (blk_size == 8 || is_plain_layout) {
-                using kernel_t
-                        = jit_uni_binary_kernel_t<avx2_vnni_2, Xbyak::Ymm>;
-                return new kernel_t(pd, conf, tail_kernel && !conf.is_i8);
-            }
-            break;
-        }
+        case avx2_vnni_2:
         case avx2: {
             if (blk_size == 8 || is_plain_layout) {
-                using kernel_t = jit_uni_binary_kernel_t<avx2, Xbyak::Ymm>;
+                using kernel_t = jit_uni_binary_kernel_t<Xbyak::Ymm>;
                 return new kernel_t(pd, conf, tail_kernel && !conf.is_i8);
             }
             break;

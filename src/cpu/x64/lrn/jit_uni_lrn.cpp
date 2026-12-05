@@ -22,6 +22,8 @@
 
 #include "cpu/x64/lrn/jit_uni_lrn.hpp"
 
+#include <utility>
+
 namespace dnnl {
 namespace impl {
 namespace cpu {
@@ -50,6 +52,20 @@ static bool is_isa_dt_supported(cpu_isa_t isa, data_type_t dt) {
     }
 }
 
+static int vector_length(cpu_isa_t isa) {
+    return isa_max_vlen(isa) / static_cast<int>(sizeof(float));
+}
+
+template <template <typename> class kernel_t, typename... Args>
+static std::unique_ptr<jit_generator_t> make_kernel(
+        cpu_isa_t isa, Args &&...args) {
+    if (is_superset(isa, avx512_core))
+        return utils::make_unique<kernel_t<Xbyak::Zmm>>(
+                std::forward<Args>(args)..., isa);
+    return utils::make_unique<kernel_t<Xbyak::Ymm>>(
+            std::forward<Args>(args)..., isa);
+}
+
 static dnnl_dim_t compute_n_summands(
         dnnl_dim_t size, int ndims, const dnnl_alg_kind_t &alg_kind) {
     return alg_kind == alg_kind::lrn_across_channels
@@ -57,18 +73,15 @@ static dnnl_dim_t compute_n_summands(
             : static_cast<dnnl_dim_t>(std::pow(size, ndims - 2));
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_fwd_t<isa>::jit_uni_lrn_fwd_t(const pd_t *apd)
+jit_uni_lrn_fwd_base_t::jit_uni_lrn_fwd_base_t(const pd_t *apd)
     : primitive_t(apd)
     , ker_(nullptr)
     , ker_first_(nullptr)
     , ker_last_(nullptr) {}
 
-template <cpu_isa_t isa>
-jit_uni_lrn_fwd_t<isa>::~jit_uni_lrn_fwd_t() = default;
+jit_uni_lrn_fwd_base_t::~jit_uni_lrn_fwd_base_t() = default;
 
-template <cpu_isa_t isa>
-status_t jit_uni_lrn_fwd_t<isa>::init(engine_t *engine) {
+status_t jit_uni_lrn_fwd_base_t::init(engine_t *engine) {
     using namespace alg_kind;
 
     const int C = static_cast<int>(pd()->C());
@@ -82,30 +95,31 @@ status_t jit_uni_lrn_fwd_t<isa>::init(engine_t *engine) {
     const auto dat_tag = pd()->dat_tag_;
     const float A = pd()->desc()->lrn_alpha / compute_n_summands(ls, ndims, ak);
     const data_type_t dt = pd()->src_md()->data_type;
+    const cpu_isa_t isa = pd()->isa_;
 
     if (dat_tag == nChw8c && ls == 5 && ak == lrn_across_channels) {
-        ker_ = utils::make_unique<jit_uni_lrn_fwd_kernel_t<isa>>(
-                dt, nchw8c_across_t(H, W, 0), A, K, pk);
-        ker_first_ = utils::make_unique<jit_uni_lrn_fwd_kernel_t<isa>>(
-                dt, nchw8c_across_t(H, W, -1), A, K, pk);
-        ker_last_ = utils::make_unique<jit_uni_lrn_fwd_kernel_t<isa>>(
-                dt, nchw8c_across_t(H, W, +1), A, K, pk);
+        ker_ = make_kernel<jit_uni_lrn_fwd_kernel_t>(
+                isa, dt, nchw8c_across_t(H, W, 0), A, K, pk);
+        ker_first_ = make_kernel<jit_uni_lrn_fwd_kernel_t>(
+                isa, dt, nchw8c_across_t(H, W, -1), A, K, pk);
+        ker_last_ = make_kernel<jit_uni_lrn_fwd_kernel_t>(
+                isa, dt, nchw8c_across_t(H, W, +1), A, K, pk);
     } else if (one_of(dat_tag, nhwc, nChw8c, nChw16c)
             && ak == lrn_within_channel) {
 
-        ker_ = utils::make_unique<jit_uni_lrn_fwd_kernel_t<isa>>(
-                dt, within_config_t(H, W, C, ls, dat_tag), A, K, pk);
+        ker_ = make_kernel<jit_uni_lrn_fwd_kernel_t>(
+                isa, dt, within_config_t(H, W, C, ls, dat_tag), A, K, pk);
     } else if (dat_tag == nchw && ls == 5 && ak == lrn_across_channels) {
-        ker_ = utils::make_unique<jit_uni_lrn_fwd_kernel_t<isa>>(
-                dt, nchw_across_t(C, H * W, 0), A, K, pk);
-        const int remind = (H * W) % VECTOR_LENGTH;
+        ker_ = make_kernel<jit_uni_lrn_fwd_kernel_t>(
+                isa, dt, nchw_across_t(C, H * W, 0), A, K, pk);
+        const int remind = (H * W) % vector_length(isa);
         if (remind != 0) {
-            ker_last_ = utils::make_unique<jit_uni_lrn_fwd_kernel_t<isa>>(
-                    dt, nchw_across_t(C, H * W, remind), A, K, pk);
+            ker_last_ = make_kernel<jit_uni_lrn_fwd_kernel_t>(
+                    isa, dt, nchw_across_t(C, H * W, remind), A, K, pk);
         }
     } else {
-        ker_ = utils::make_unique<jit_uni_lrn_fwd_kernel_t<isa>>(
-                dt, nhwc_across_t(C), A, K, pk);
+        ker_ = make_kernel<jit_uni_lrn_fwd_kernel_t>(
+                isa, dt, nhwc_across_t(C), A, K, pk);
     }
     CHECK(ker_->create_kernel());
     if (ker_first_) CHECK(ker_first_->create_kernel());
@@ -113,8 +127,8 @@ status_t jit_uni_lrn_fwd_t<isa>::init(engine_t *engine) {
     return status::success;
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_lrn_fwd_t<isa>::execute_forward(const exec_ctx_t &ctx) const {
+status_t jit_uni_lrn_fwd_base_t::execute_forward(const exec_ctx_t &ctx) const {
+    const int VECTOR_LENGTH = vector_length(pd()->isa_);
     using namespace alg_kind;
 
     status_t status = status::success;
@@ -187,8 +201,9 @@ status_t jit_uni_lrn_fwd_t<isa>::execute_forward(const exec_ctx_t &ctx) const {
     return status::success;
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_lrn_fwd_t<isa>::pd_t::init(const engine_t *engine) {
+status_t jit_uni_lrn_fwd_base_t::pd_t::init(
+        const engine_t *engine, cpu_isa_t isa) {
+    const int VECTOR_LENGTH = vector_length(isa);
     using namespace prop_kind;
     using namespace alg_kind;
 
@@ -245,21 +260,19 @@ status_t jit_uni_lrn_fwd_t<isa>::pd_t::init(const engine_t *engine) {
         memory_desc_init_by_tag(ws_md_, 4, ws_dims, d_type, dat_tag_);
     }
 
+    if (status == success) isa_ = isa;
     return status;
 }
 
-template <cpu_isa_t isa>
-jit_uni_lrn_bwd_t<isa>::jit_uni_lrn_bwd_t(const pd_t *apd)
+jit_uni_lrn_bwd_base_t::jit_uni_lrn_bwd_base_t(const pd_t *apd)
     : primitive_t(apd)
     , ker_(nullptr)
     , ker_first_(nullptr)
     , ker_last_(nullptr) {}
 
-template <cpu_isa_t isa>
-jit_uni_lrn_bwd_t<isa>::~jit_uni_lrn_bwd_t() = default;
+jit_uni_lrn_bwd_base_t::~jit_uni_lrn_bwd_base_t() = default;
 
-template <cpu_isa_t isa>
-status_t jit_uni_lrn_bwd_t<isa>::init(engine_t *engine) {
+status_t jit_uni_lrn_bwd_base_t::init(engine_t *engine) {
     using namespace alg_kind;
     const int C = static_cast<int>(pd()->C());
     const int H = static_cast<int>(pd()->H());
@@ -271,22 +284,23 @@ status_t jit_uni_lrn_bwd_t<isa>::init(engine_t *engine) {
     const float &B = pd()->desc()->lrn_beta;
     const auto &dat_tag = pd()->dat_tag_;
     const data_type_t dt = pd()->src_md()->data_type;
+    const cpu_isa_t isa = pd()->isa_;
 
     if (one_of(dat_tag, nhwc, nChw8c, nChw16c) && ak == lrn_within_channel) {
-        ker_ = utils::make_unique<jit_uni_lrn_bwd_kernel_t<isa>>(
-                dt, within_config_t(H, W, C, ls, dat_tag), A, B);
+        ker_ = make_kernel<jit_uni_lrn_bwd_kernel_t>(
+                isa, dt, within_config_t(H, W, C, ls, dat_tag), A, B);
     } else {
         int use_h_parallelism = 0; // XXX
-        if (C / VECTOR_LENGTH == 1) {
-            ker_ = utils::make_unique<jit_uni_lrn_bwd_kernel_t<isa>>(
-                    dt, nchw8c_across_t(H, W, 3), A, B, use_h_parallelism);
+        if (C / vector_length(isa) == 1) {
+            ker_ = make_kernel<jit_uni_lrn_bwd_kernel_t>(
+                    isa, dt, nchw8c_across_t(H, W, 3), A, B, use_h_parallelism);
         } else {
-            ker_ = utils::make_unique<jit_uni_lrn_bwd_kernel_t<isa>>(
-                    dt, nchw8c_across_t(H, W, 0), A, B, use_h_parallelism);
-            ker_first_ = utils::make_unique<jit_uni_lrn_bwd_kernel_t<isa>>(
-                    dt, nchw8c_across_t(H, W, -1), A, B, use_h_parallelism);
-            ker_last_ = utils::make_unique<jit_uni_lrn_bwd_kernel_t<isa>>(
-                    dt, nchw8c_across_t(H, W, +1), A, B, use_h_parallelism);
+            ker_ = make_kernel<jit_uni_lrn_bwd_kernel_t>(
+                    isa, dt, nchw8c_across_t(H, W, 0), A, B, use_h_parallelism);
+            ker_first_ = make_kernel<jit_uni_lrn_bwd_kernel_t>(isa, dt,
+                    nchw8c_across_t(H, W, -1), A, B, use_h_parallelism);
+            ker_last_ = make_kernel<jit_uni_lrn_bwd_kernel_t>(isa, dt,
+                    nchw8c_across_t(H, W, +1), A, B, use_h_parallelism);
         }
     }
     CHECK(ker_->create_kernel());
@@ -295,8 +309,8 @@ status_t jit_uni_lrn_bwd_t<isa>::init(engine_t *engine) {
     return status::success;
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_lrn_bwd_t<isa>::execute_backward(const exec_ctx_t &ctx) const {
+status_t jit_uni_lrn_bwd_base_t::execute_backward(const exec_ctx_t &ctx) const {
+    const int VECTOR_LENGTH = vector_length(pd()->isa_);
     status_t status = status::success;
     auto src = CTX_IN_MEM(const char *, DNNL_ARG_SRC);
     auto diff_dst = CTX_IN_MEM(const char *, DNNL_ARG_DIFF_DST);
@@ -367,8 +381,9 @@ status_t jit_uni_lrn_bwd_t<isa>::execute_backward(const exec_ctx_t &ctx) const {
     return status::success;
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_lrn_bwd_t<isa>::pd_t::init(const engine_t *engine) {
+status_t jit_uni_lrn_bwd_base_t::pd_t::init(
+        const engine_t *engine, cpu_isa_t isa) {
+    const int VECTOR_LENGTH = vector_length(isa);
     using namespace prop_kind;
     using namespace alg_kind;
 
@@ -426,7 +441,10 @@ status_t jit_uni_lrn_bwd_t<isa>::pd_t::init(const engine_t *engine) {
             && (is_superset(isa, avx512_core) ? one_of(dat_tag_, nhwc, nChw16c)
                                               : one_of(dat_tag_, nhwc, nChw8c));
 
-    return args_ok_across || args_ok_within ? success : unimplemented;
+    if (!(args_ok_across || args_ok_within)) return unimplemented;
+
+    isa_ = isa;
+    return success;
 }
 
 template struct jit_uni_lrn_fwd_t<avx512_core>;

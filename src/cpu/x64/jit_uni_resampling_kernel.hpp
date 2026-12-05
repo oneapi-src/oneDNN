@@ -48,7 +48,9 @@ protected:
     const jit_resampling_conf_t &conf_;
 };
 
-template <cpu_isa_t isa, typename Vmm>
+// The ISA is taken from `conf.isa` at runtime so that all ISAs sharing a vector
+// length reuse a single instantiation.
+template <typename Vmm>
 struct jit_uni_resampling_kernel_t : public jit_uni_resampling_kernel_base_t {
 
     jit_uni_resampling_kernel_t(
@@ -66,9 +68,7 @@ private:
     using Reg64 = Xbyak::Reg64;
     using c_oriented_generation_fn_t = std::function<void(const bool)>;
 
-    constexpr int vmm_idx(int idx) const {
-        return (cpu_isa_traits_t<isa>::n_vregs - 1) - idx;
-    }
+    int vmm_idx(int idx) const { return (isa_num_vregs(conf_.isa) - 1) - idx; }
 
     bool can_movntps_be_used() const;
     int calculate_tail_size() const;
@@ -117,8 +117,10 @@ private:
     const Vmm vmm_tmp_gather_ = Vmm(5);
     const Vmm vmm_tmp_ = Vmm(8);
     const Vmm vmm_post_op_helper_ = Vmm(9);
-    const Vmm vmm_zero_saturation_ = isa == avx512_core ? Vmm(18) : Vmm(10);
-    const Vmm vmm_saturation_ubound_ = isa == avx512_core ? Vmm(19) : Vmm(11);
+    const Vmm vmm_zero_saturation_
+            = is_superset(conf_.isa, avx512_core) ? Vmm(18) : Vmm(10);
+    const Vmm vmm_saturation_ubound_
+            = is_superset(conf_.isa, avx512_core) ? Vmm(19) : Vmm(11);
     const Vmm vmm_src_even_ = vmm_src_;
     const Vmm vmm_src_odd_ = Vmm(12);
 

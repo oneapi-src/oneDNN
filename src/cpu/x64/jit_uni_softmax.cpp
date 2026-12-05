@@ -52,15 +52,15 @@ namespace softmax_impl {
 using namespace Xbyak;
 using namespace data_type;
 
-template <cpu_isa_t isa>
+template <typename Vmm>
 struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
                                     public jit_generator_t {
     DECLARE_CPU_JIT_AUX_FUNCTIONS(jit_softmax_dense_kernel_t)
 
-    using Vmm = typename cpu_isa_traits_t<isa>::Vmm;
-    const AddressFrame &vmmword = is_superset(isa, avx512_core) ? zword : yword;
-    static constexpr auto vlen = cpu_isa_traits_t<isa>::vlen;
-    static constexpr auto n_vregs = cpu_isa_traits_t<isa>::n_vregs;
+    const cpu_isa_t isa_;
+    const AddressFrame &vmmword
+            = is_superset(isa_, avx512_core) ? zword : yword;
+    static constexpr auto vlen = vreg_traits_t<Vmm>::vlen;
     static constexpr auto simd_w_ = vlen / sizeof(float); // bf16 works on ymms
 
     const memory_desc_wrapper src_d_, dst_d_, diff_dst_d_;
@@ -96,14 +96,14 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
     Vmm vtmp; // assigned at placed where used
     Vmm tail_vmask = Vmm(0);
     Xmm xneg_flt_max = Xmm(12);
-    Vmm vneg_flt_max = Vmm(is_superset(isa, avx512_core) ? 28 : 12);
+    Vmm vneg_flt_max = Vmm(is_superset(isa_, avx512_core) ? 28 : 12);
     Xmm xone = Xmm(13);
-    Vmm vone = Vmm(is_superset(isa, avx512_core) ? 29 : 13);
-    Vmm vsum = Vmm(is_superset(isa, avx512_core) ? 30 : 14);
-    Vmm vmax = Vmm(is_superset(isa, avx512_core) ? 31 : 15);
+    Vmm vone = Vmm(is_superset(isa_, avx512_core) ? 29 : 13);
+    Vmm vsum = Vmm(is_superset(isa_, avx512_core) ? 30 : 14);
+    Vmm vmax = Vmm(is_superset(isa_, avx512_core) ? 31 : 15);
     Vmm vsbr = vsum; // must be not equal to vmax
-    Vmm vzero = Vmm(is_superset(isa, avx512_core) ? 21 : 11);
-    Vmm vcvt_vmm = Vmm(is_superset(isa, avx512_core) ? 22 : 10);
+    Vmm vzero = Vmm(is_superset(isa_, avx512_core) ? 21 : 11);
+    Vmm vcvt_vmm = Vmm(is_superset(isa_, avx512_core) ? 22 : 10);
     Vmm vsaturation_ubound = vneg_flt_max;
 
     bool is_bf16_ = false;
@@ -247,12 +247,12 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
         const Ymm &ysrc = Ymm(vsrc.getIdx());
         const Ymm &ytmp = Ymm(vtmp.getIdx());
 
-        if (is_superset(isa, avx512_core)) {
+        if (is_superset(isa_, avx512_core)) {
             vshuff32x4(ztmp, zsrc, zsrc, 0x4E); // 256-bit shuffle
             perform_op(vsrc, vsrc, vtmp, op);
             vshuff32x4(ztmp, zsrc, zsrc, 0xB1); // 128/256-bit shuffle
             perform_op(vsrc, vsrc, vtmp, op);
-        } else if (is_superset(isa, avx2)) {
+        } else if (is_superset(isa_, avx2)) {
             vperm2f128(ytmp, ysrc, ysrc, 0x1); // 128/256-bit shuffle
             perform_op(vsrc, vsrc, vtmp, op);
         }
@@ -346,7 +346,7 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
     void uni_vaddps_maybe_tail(
             const Vmm &v1, const Vmm &v2, const Vmm &vtmp, const bool tail) {
         if (tail) {
-            if (is_superset(isa, avx512_core)) {
+            if (is_superset(isa_, avx512_core)) {
                 uni_vaddps(v1 | tail_opmask, v1, v2);
             } else {
                 uni_vpxor(vtmp, vtmp, vtmp);
@@ -360,7 +360,7 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
     void uni_vmaxps_maybe_tail(
             const Vmm &v1, const Vmm &v2, const Vmm &vtmp, const bool tail) {
         if (tail) {
-            if (is_superset(isa, avx512_core)) {
+            if (is_superset(isa_, avx512_core)) {
                 uni_vmaxps(v1 | tail_opmask, v1, v2);
             } else {
                 uni_vblendvps(v2, vneg_flt_max, v2, tail_vmask);
@@ -379,7 +379,7 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
         Vmm src_vmm = vmm;
 
         if (tail && axis_has_padding_) {
-            if (is_superset(isa, avx512_core)) {
+            if (is_superset(isa_, avx512_core)) {
                 src_vmm = vcvt_vmm | tail_opmask;
                 uni_vxorps(vcvt_vmm, vcvt_vmm, vcvt_vmm);
                 uni_vmovups(src_vmm, vmm);
@@ -459,8 +459,8 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
                 Vmm vreg_tmp_src = Vmm(i + 1);
                 Vmm vreg_tmp_max = get_aux_vmm(vreg_tmp_src, max_unroll);
                 // do maxps directly from memory on f32 avx2 for performance
-                if (!tail && is_superset(isa, avx2)
-                        && !is_superset(isa, avx512_core)
+                if (!tail && is_superset(isa_, avx2)
+                        && !is_superset(isa_, avx512_core)
                         && src_d_.data_type() == f32) {
                     uni_vmaxps(vreg_tmp_max, vreg_tmp_max,
                             src_ptr(src_next_vreg_stride_ * i));
@@ -633,7 +633,7 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
                     injector_utils::vmm_index_set_t exp_aux_indices;
                     const auto exp_vmm_aux_count
                             = jit_uni_eltwise_injector_t<Vmm>::aux_vecs_count(
-                                    isa, alg_kind::eltwise_exp, pd_->is_fwd(),
+                                    isa_, alg_kind::eltwise_exp, pd_->is_fwd(),
                                     0.f);
                     for (int j = 0; j < exp_vmm_aux_count; j++) {
                         // Insert the next idx starting after `vreg_tmp_sum`.
@@ -987,9 +987,10 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
         io_.prepare_table_fp8();
     }
 
-    jit_softmax_dense_kernel_t(const softmax_pd_t *pd)
+    jit_softmax_dense_kernel_t(const softmax_pd_t *pd, cpu_isa_t isa)
         : jit_softmax_kernel_base_t(pd)
         , jit_generator_t(jit_name(), isa)
+        , isa_(isa)
         , src_d_(pd_->invariant_src_md())
         , dst_d_(pd_->dst_md())
         , diff_dst_d_(pd_->diff_dst_md())
@@ -1005,7 +1006,7 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
                           && utils::one_of(pd_->attr()->acc_mode_,
                                   accumulation_mode::relaxed,
                                   accumulation_mode::any)))
-        , use_ext_aux_vmms_(!is_logsoftmax_ && n_vregs > 16)
+        , use_ext_aux_vmms_(!is_logsoftmax_ && isa_num_vregs(isa_) > 16)
         , axis_simd_full_(pd_->axis_size() / simd_w_)
         , axis_simd_tail_(static_cast<int>(pd_->axis_size() % simd_w_)) {
 
@@ -1015,9 +1016,9 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
         with_eltwise_ = post_ops.find(primitive_kind::eltwise) != -1;
 
         const auto &attr_scales = pd_->attr()->scales_;
-        with_src_scales_ = is_superset(isa, avx2)
+        with_src_scales_ = is_superset(isa_, avx2)
                 && !attr_scales.has_default_values(DNNL_ARG_SRC);
-        with_dst_scales_ = is_superset(isa, avx2)
+        with_dst_scales_ = is_superset(isa_, avx2)
                 && !attr_scales.has_default_values(DNNL_ARG_DST);
 
         io::io_conf_t io_conf;
@@ -1031,7 +1032,7 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
         io::io_emu_fp8_conf_t io_fp8_conf(fp8_emu_zmm_1_idx_,
                 fp8_emu_zmm_2_idx_, fp8_emu_zmm_3_idx_, fp8_emu_zmm_4_idx_,
                 fp8_emu_zmm_5_idx_, fp8_emu_kmask_idx_, reg_tmp);
-        io_ = io::jit_io_multi_dt_helper_t<Vmm>(this, isa,
+        io_ = io::jit_io_multi_dt_helper_t<Vmm>(this, isa_,
                 {src_d_.data_type(), dst_d_.data_type(), f32 /* stats */},
                 io_conf, io_tail_conf, io_bf16_conf,
                 {{dst_d_.data_type(), io_saturation_conf}}, utils::nullopt,
@@ -1039,14 +1040,15 @@ struct jit_softmax_dense_kernel_t : jit_softmax_kernel_base_t,
     }
 };
 
-template <cpu_isa_t isa>
+template <typename Vmm>
 struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
                                       public jit_generator_t {
     DECLARE_CPU_JIT_AUX_FUNCTIONS(jit_softmax_strided_kernel_t)
 
-    using Vmm = typename cpu_isa_traits_t<isa>::Vmm;
-    const AddressFrame &vmmword = is_superset(isa, avx512_core) ? zword : yword;
-    static constexpr auto vlen = cpu_isa_traits_t<isa>::vlen;
+    const cpu_isa_t isa_;
+    const AddressFrame &vmmword
+            = is_superset(isa_, avx512_core) ? zword : yword;
+    static constexpr auto vlen = vreg_traits_t<Vmm>::vlen;
     static constexpr int simd_w_ = vlen / sizeof(float); // bf16 works on ymms
 
     const memory_desc_wrapper src_d_, dst_d_;
@@ -1076,16 +1078,16 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
     Opmask injector_mask = Opmask(1);
 
     Vmm tail_vmask = Vmm(0);
-    Vmm vsrc_scale = Vmm(is_superset(isa, avx512_core) ? 21 : 9);
-    Vmm vdst_scale = Vmm(is_superset(isa, avx512_core) ? 22 : 10);
+    Vmm vsrc_scale = Vmm(is_superset(isa_, avx512_core) ? 21 : 9);
+    Vmm vdst_scale = Vmm(is_superset(isa_, avx512_core) ? 22 : 10);
     // 23-26 are reserved for bf16 emulation.
-    Vmm vzero = Vmm(is_superset(isa, avx512_core) ? 27 : 11);
-    Vmm vsaturation_ubound = Vmm(is_superset(isa, avx512_core) ? 28 : 12);
-    Vmm vcvt = Vmm(is_superset(isa, avx512_core) ? 29 : 13);
+    Vmm vzero = Vmm(is_superset(isa_, avx512_core) ? 27 : 11);
+    Vmm vsaturation_ubound = Vmm(is_superset(isa_, avx512_core) ? 28 : 12);
+    Vmm vcvt = Vmm(is_superset(isa_, avx512_core) ? 29 : 13);
     Xmm xone = Xmm(14);
-    Vmm vone = Vmm(is_superset(isa, avx512_core) ? 30 : 14);
+    Vmm vone = Vmm(is_superset(isa_, avx512_core) ? 30 : 14);
     Xmm xneg_flt_max = Xmm(15);
-    Vmm vneg_flt_max = Vmm(is_superset(isa, avx512_core) ? 31 : 15);
+    Vmm vneg_flt_max = Vmm(is_superset(isa_, avx512_core) ? 31 : 15);
 
     bool is_softmax_ = pd_->is_softmax();
     bool is_logsoftmax_ = pd_->is_logsoftmax();
@@ -1190,7 +1192,7 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
     void uni_vaddps_maybe_tail(
             const Vmm &v1, const Vmm &v2, const Vmm &vtmp, const bool tail) {
         if (tail) {
-            if (is_superset(isa, avx512_core)) {
+            if (is_superset(isa_, avx512_core)) {
                 uni_vaddps(v1 | tail_opmask, v1, v2);
             } else {
                 uni_vpxor(vtmp, vtmp, vtmp);
@@ -1204,7 +1206,7 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
     void uni_vmaxps_maybe_tail(
             const Vmm &v1, const Vmm &v2, const Vmm &vtmp, const bool tail) {
         if (tail) {
-            if (is_superset(isa, avx512_core)) {
+            if (is_superset(isa_, avx512_core)) {
                 uni_vmaxps(v1 | tail_opmask, v1, v2);
             } else {
                 uni_vblendvps(v2, vneg_flt_max, v2, tail_vmask);
@@ -1298,8 +1300,8 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
                 Vmm vtmp = get_vsum(vreg_tmp_src, unroll_inner);
                 // do maxps directly from memory on f32 avx2 for performance
                 // purpose.
-                if (!tail && is_superset(isa, avx2)
-                        && !is_superset(isa, avx512_core)
+                if (!tail && is_superset(isa_, avx2)
+                        && !is_superset(isa_, avx512_core)
                         && src_d_.data_type() == f32) {
                     uni_vmaxps(vmax, vmax, src_ptr(get_src_stride(a, i)));
                 } else {
@@ -1320,7 +1322,7 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
                 // AVX2 and below would scratch a register, thus, vmax register
                 // can't be used there. Luckily, tail case only has a single
                 // unroll value, thus, can just use the next reg after `vsum`.
-                Vmm vtmp = tail && !is_superset(isa, avx512_core)
+                Vmm vtmp = tail && !is_superset(isa_, avx512_core)
                         ? Vmm(vsum.getIdx() + 1)
                         : Vmm();
 
@@ -1552,7 +1554,7 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
         preamble();
         io_.init_bf16();
         // Initialize saturation vector register
-        if (is_superset(isa, avx2)) {
+        if (is_superset(isa_, avx2)) {
             io_.init_saturate_f32({dst_d_.data_type()});
         }
         if (exp_injector_) exp_injector_->load_table_addr();
@@ -1568,9 +1570,10 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
         io_.prepare_table_fp8();
     }
 
-    jit_softmax_strided_kernel_t(const softmax_pd_t *pd)
+    jit_softmax_strided_kernel_t(const softmax_pd_t *pd, cpu_isa_t isa)
         : jit_softmax_kernel_base_t(pd)
         , jit_generator_t(jit_name(), isa)
+        , isa_(isa)
         , src_d_(pd_->invariant_src_md())
         , dst_d_(pd_->dst_md())
         // Note: must be aligned with pd_t::init()->init_scratchpad();
@@ -1601,9 +1604,9 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
         with_eltwise_ = post_ops.find(primitive_kind::eltwise) != -1;
 
         const auto &attr_scales = pd_->attr()->scales_;
-        with_src_scales_ = is_superset(isa, avx2)
+        with_src_scales_ = is_superset(isa_, avx2)
                 && !attr_scales.has_default_values(DNNL_ARG_SRC);
-        with_dst_scales_ = is_superset(isa, avx2)
+        with_dst_scales_ = is_superset(isa_, avx2)
                 && !attr_scales.has_default_values(DNNL_ARG_DST);
 
         io::io_conf_t io_conf;
@@ -1617,7 +1620,7 @@ struct jit_softmax_strided_kernel_t : jit_softmax_kernel_base_t,
         io::io_emu_fp8_conf_t io_fp8_conf(fp8_emu_zmm_1_idx_,
                 fp8_emu_zmm_2_idx_, fp8_emu_zmm_3_idx_, fp8_emu_zmm_4_idx_,
                 fp8_emu_zmm_5_idx_, fp8_emu_kmask_idx_, reg_tmp);
-        io_ = io::jit_io_multi_dt_helper_t<Vmm>(this, isa,
+        io_ = io::jit_io_multi_dt_helper_t<Vmm>(this, isa_,
                 {src_d_.data_type(), dst_d_.data_type(), f32 /* stats */},
                 io_conf, io_tail_conf, io_bf16_conf,
                 {{dst_d_.data_type(), io_saturation_conf}}, utils::nullopt,
@@ -1633,19 +1636,16 @@ jit_softmax_kernel_base_t *jit_softmax_kernel_base_t::create(
         const softmax_pd_t *pd, const cpu_isa_t isa,
         bool axis_is_plain_and_strided) {
 
-#define HANDLE_ISA(isa_) \
-    if ((isa_) == isa) { \
-        if (axis_is_plain_and_strided) \
-            return new jit_softmax_strided_kernel_t<isa_>(pd); \
-        else \
-            return new jit_softmax_dense_kernel_t<isa_>(pd); \
-    }
-    REG_AVX512_ISA(HANDLE_ISA(avx512_core_fp16));
-    REG_AVX512_ISA(HANDLE_ISA(avx512_core_bf16));
-    REG_AVX512_ISA(HANDLE_ISA(avx512_core));
-    REG_AVX2_ISA(HANDLE_ISA(avx2_vnni_2));
-    REG_AVX2_ISA(HANDLE_ISA(avx2));
-#undef HANDLE_ISA
+    // Kernels are templated on the vector register type only, so all ISAs of
+    // the same vector length share a single instantiation.
+#define HANDLE_VMM(vmm_t) \
+    if (axis_is_plain_and_strided) \
+        return new jit_softmax_strided_kernel_t<vmm_t>(pd, isa); \
+    else \
+        return new jit_softmax_dense_kernel_t<vmm_t>(pd, isa);
+    REG_AVX512_ISA(if (is_superset(isa, avx512_core)) {HANDLE_VMM(Zmm)});
+    REG_AVX2_ISA(if (is_superset(isa, avx2)) {HANDLE_VMM(Ymm)});
+#undef HANDLE_VMM
     assert(!"kernel is empty.");
     return nullptr;
 }

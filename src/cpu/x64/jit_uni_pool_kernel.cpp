@@ -39,13 +39,13 @@ static bcast_set_t get_supported_bcast_strategies() {
             broadcasting_strategy_t::no_broadcast};
 }
 
-template <cpu_isa_t isa>
-jit_uni_pool_kernel_t<isa>::~jit_uni_pool_kernel_t() = default;
+template <typename Vmm>
+jit_uni_pool_kernel_t<Vmm>::~jit_uni_pool_kernel_t() = default;
 
-template <cpu_isa_t isa>
-jit_uni_pool_kernel_t<isa>::jit_uni_pool_kernel_t(
-        const jit_pool_conf_t &ajpp, const memory_desc_t *dst_md)
-    : jit_generator_t(jit_name(), isa), jpp(ajpp) {
+template <typename Vmm>
+jit_uni_pool_kernel_t<Vmm>::jit_uni_pool_kernel_t(
+        const jit_pool_conf_t &ajpp, const memory_desc_t *dst_md, cpu_isa_t isa)
+    : jit_generator_t(jit_name(), isa), jpp(ajpp), isa_(isa) {
 
     bool has_f8_e5m2_binary_postops = false;
     bool has_f8_e4m3_binary_postops = false;
@@ -155,8 +155,35 @@ static status_t set_binary_postops_formats(
     return status::success;
 }
 
-template <cpu_isa_t isa>
-bool jit_uni_pool_kernel_t<isa>::has_large_buffers(const pooling_pd_t *ppd) {
+static bool init_post_ops_conf(jit_pool_conf_t &jpp,
+        const primitive_attr_t &attr, const memory_desc_wrapper &dst_d,
+        cpu_isa_t isa) {
+    const auto &post_ops = attr.post_ops_;
+    jpp.with_postops = false;
+    jpp.with_eltwise = false;
+    jpp.with_binary = false;
+
+    if (post_ops.len() == 0) return true;
+
+    if (jpp.is_backward) { return false; }
+
+    jpp.with_eltwise = post_ops.find(primitive_kind::eltwise) != -1;
+    jpp.with_binary = post_ops.find(primitive_kind::binary) != -1;
+    jpp.with_postops = jpp.with_eltwise || jpp.with_binary;
+
+    if (!jpp.with_postops) return false;
+
+    jpp.post_ops = post_ops;
+
+    using namespace injector;
+    return post_ops_ok(post_ops_ok_args_t(isa, {binary, eltwise},
+            attr.post_ops_, &dst_d, false /*sum_at_pos_0_only*/,
+            false /*sum_requires_scale_one*/, false /*sum_requires_zp_zero*/,
+            false /*sum_requires_same_params*/,
+            get_supported_bcast_strategies()));
+}
+
+static bool has_large_buffers(const pooling_pd_t *ppd) {
     auto is_large = [](const memory_desc_t &md) {
         memory_desc_wrapper mdw(md);
         return mdw.size()
@@ -174,9 +201,8 @@ bool jit_uni_pool_kernel_t<isa>::has_large_buffers(const pooling_pd_t *ppd) {
     return false;
 }
 
-template <cpu_isa_t isa>
-status_t jit_uni_pool_kernel_t<isa>::init_conf(
-        jit_pool_conf_t &jpp, primitive_attr_t &attr, const pooling_pd_t *ppd) {
+status_t jit_uni_pool_kernel_utils::init_conf(jit_pool_conf_t &jpp,
+        primitive_attr_t &attr, const pooling_pd_t *ppd, cpu_isa_t isa) {
 
     const auto &pd = *ppd->desc();
     const memory_desc_wrapper src_d(
@@ -301,8 +327,8 @@ status_t jit_uni_pool_kernel_t<isa>::init_conf(
                                                             : dst_d.md_));
     }
 
-    VDISPATCH_POOLING_IC(
-            init_post_ops_conf(jpp, attr, dst_d), VERBOSE_UNSUPPORTED_POSTOP);
+    VDISPATCH_POOLING_IC(init_post_ops_conf(jpp, attr, dst_d, isa),
+            VERBOSE_UNSUPPORTED_POSTOP);
 
     jpp.isa = (jpp.is_bf16 && mayiuse(avx512_core_bf16))
             ? avx512_core_bf16
@@ -479,8 +505,7 @@ status_t jit_uni_pool_kernel_t<isa>::init_conf(
     return status::success;
 }
 
-template <cpu_isa_t isa>
-void jit_uni_pool_kernel_t<isa>::init_scratchpad(
+void jit_uni_pool_kernel_utils::init_scratchpad(
         const jit_pool_conf_t &jpp, memory_tracking::registrar_t &scratchpad) {
 
     // scratchpad for c_block slice of input and/or output
@@ -511,43 +536,43 @@ static int reg_ind(int shift, int bc, int j, int ur_bc, int ur_w) noexcept {
     return shift * ur_bc * ur_w + bc * ur_w + j;
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::put_one_in_vmm() {
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::put_one_in_vmm() {
     mov(tmp_gpr, 1);
     uni_broadcast_reg_val(tmp_gpr.getIdx(), vmm_one.getIdx());
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::uni_broadcast_reg_val(
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::uni_broadcast_reg_val(
         const int reg_idx, const int vmm_idx) {
     uni_vmovq(Xmm(vmm_idx), reg64_t(reg_idx));
     uni_vpbroadcastd(Vmm(vmm_idx), Xmm(vmm_idx));
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::push_vmm_val(const int idx) {
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::push_vmm_val(const int idx) {
     Vmm val_to_store(idx);
     sub(rsp, val_to_store.getBit());
     uni_vmovups(ptr[rsp], val_to_store);
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::pop_vmm_val(const int idx) {
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::pop_vmm_val(const int idx) {
     Vmm val_to_load(idx);
     uni_vmovups(val_to_load, ptr[rsp]);
     add(rsp, val_to_load.getBit());
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::load(const data_type_t dt,
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::load(const data_type_t dt,
         const int idx, const reg64_t &reg_ptr, const dim_t offset,
         const bool is_c_tail_proccessing) {
     io_[dt]->load(vmmword[reg_ptr + offset], Vmm(idx),
             is_c_tail_proccessing && !jpp.is_c_padded);
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::store(const data_type_t dt,
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::store(const data_type_t dt,
         const int idx, const reg64_t &reg_ptr, const dim_t offset,
         const bool is_c_tail_proccessing) {
     if (is_c_tail_proccessing && jpp.is_c_padded && jpp.with_postops)
@@ -556,22 +581,22 @@ inline void jit_uni_pool_kernel_t<isa>::store(const data_type_t dt,
             is_c_tail_proccessing && !jpp.is_c_padded);
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::pad_with_zeros(const int idx) {
-    if (isa == avx2) {
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::pad_with_zeros(const int idx) {
+    if (isa_ == avx2) {
         uni_vxorps(ymm_tmp_1, ymm_tmp_1, ymm_tmp_1);
         uni_vblendvps(Vmm(idx), ymm_tmp_1, Vmm(idx), vmm_c_tail_mask);
     } else
         uni_vmovups(Vmm(idx) | k_c_tail_mask | T_z, Vmm(idx));
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::load_indices(
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::load_indices(
         const int indr_i, const dim_t step_index, bool is_c_tail_processing) {
     if (jpp.ind_dt == data_type::u8) {
         auto indvr = vreg(indr_i);
         auto indxr = xreg(indr_i);
-        if (isa == avx2) {
+        if (isa_ == avx2) {
             if (is_c_tail_processing && !jpp.is_c_padded) {
                 for (int i = 0; i < jpp.c_tail; i++)
                     vpinsrb(indxr, indxr, ptr[reg_index + step_index + i],
@@ -598,13 +623,13 @@ inline void jit_uni_pool_kernel_t<isa>::load_indices(
     }
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::store_indices(const int indr_i,
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::store_indices(const int indr_i,
         const dim_t step_index, const bool is_c_tail_processing,
         const bool is_first_w_block) {
     if (jpp.ind_dt == data_type::u8) {
         auto xr = xreg(indr_i);
-        if (utils::one_of(isa, avx2, avx2_vnni_2)) {
+        if (utils::one_of(isa_, avx2, avx2_vnni_2)) {
             auto yr = yreg(indr_i);
             if (is_c_tail_processing && !jpp.is_c_padded) {
                 const int max_nr_of_vals = jpp.c_tail > (jpp.c_block / 2)
@@ -669,36 +694,8 @@ inline void jit_uni_pool_kernel_t<isa>::store_indices(const int indr_i,
     }
 }
 
-template <cpu_isa_t isa>
-bool jit_uni_pool_kernel_t<isa>::init_post_ops_conf(jit_pool_conf_t &jpp,
-        const primitive_attr_t &attr, const memory_desc_wrapper &dst_d) {
-    const auto &post_ops = attr.post_ops_;
-    jpp.with_postops = false;
-    jpp.with_eltwise = false;
-    jpp.with_binary = false;
-
-    if (post_ops.len() == 0) return true;
-
-    if (jpp.is_backward) { return false; }
-
-    jpp.with_eltwise = post_ops.find(primitive_kind::eltwise) != -1;
-    jpp.with_binary = post_ops.find(primitive_kind::binary) != -1;
-    jpp.with_postops = jpp.with_eltwise || jpp.with_binary;
-
-    if (!jpp.with_postops) return false;
-
-    jpp.post_ops = post_ops;
-
-    using namespace injector;
-    return post_ops_ok(post_ops_ok_args_t(isa, {binary, eltwise},
-            attr.post_ops_, &dst_d, false /*sum_at_pos_0_only*/,
-            false /*sum_requires_scale_one*/, false /*sum_requires_zp_zero*/,
-            false /*sum_requires_same_params*/,
-            get_supported_bcast_strategies()));
-}
-
-template <cpu_isa_t isa>
-void jit_uni_pool_kernel_t<isa>::apply_postops(int ur_bc, int ur_w, int c_block,
+template <typename Vmm>
+void jit_uni_pool_kernel_t<Vmm>::apply_postops(int ur_bc, int ur_w, int c_block,
         const std::function<bool(int, bool)> &is_tail_predicate) {
     binary_injector::rhs_arg_dynamic_params_t rhs_arg_params;
     const int end_idx = vmm_idx_upper_bound() + 1;
@@ -741,8 +738,8 @@ void jit_uni_pool_kernel_t<isa>::apply_postops(int ur_bc, int ur_w, int c_block,
     postops_injector_->compute_vector_range(start_idx, end_idx, rhs_arg_params);
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::maybe_recalculate_divisor(int jj,
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::maybe_recalculate_divisor(int jj,
         int ur_w, dim_t pad_l, dim_t pad_r, bool with_c_tail_proccessing) {
     if (jpp.alg == pooling_avg_exclude_padding) {
         auto kw = jpp.kw;
@@ -757,14 +754,14 @@ inline void jit_uni_pool_kernel_t<isa>::maybe_recalculate_divisor(int jj,
             uni_vmovq(xmm_tmp, tmp_gpr);
             uni_vbroadcastss(vmm_tmp, xmm_tmp);
             if (with_c_tail_proccessing
-                    && (utils::one_of(isa, avx2, avx2_vnni_2))) {
+                    && (utils::one_of(isa_, avx2, avx2_vnni_2))) {
                 push_vmm_val(vmm_c_tail_mask.getIdx());
                 uni_broadcast_reg_val(
                         reg_ker_area_h.getIdx(), vmm_ker_area_h.getIdx());
             }
             uni_vmulps(vmm_tmp, vmm_tmp, vmm_ker_area_h);
             if (with_c_tail_proccessing
-                    && (utils::one_of(isa, avx2, avx2_vnni_2))) {
+                    && (utils::one_of(isa_, avx2, avx2_vnni_2))) {
                 pop_vmm_val(vmm_c_tail_mask.getIdx());
             }
             prev_kw = non_zero_kw;
@@ -772,8 +769,8 @@ inline void jit_uni_pool_kernel_t<isa>::maybe_recalculate_divisor(int jj,
     }
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::avg_step(int ur_w, int ur_bc,
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::avg_step(int ur_w, int ur_bc,
         dim_t pad_l, dim_t pad_r, bool with_c_tail_proccessing) {
 
     auto iw = jpp.iw;
@@ -893,8 +890,8 @@ inline void jit_uni_pool_kernel_t<isa>::avg_step(int ur_w, int ur_bc,
     }
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::max_step_fwd(int ur_w, int ur_bc,
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::max_step_fwd(int ur_w, int ur_bc,
         dim_t pad_l, dim_t pad_r, bool with_c_tail_proccessing) {
     auto iw = jpp.iw;
     auto kw = jpp.kw;
@@ -958,7 +955,7 @@ inline void jit_uni_pool_kernel_t<isa>::max_step_fwd(int ur_w, int ur_bc,
                 auto input_offset = jpp.dt_size * aux_input_offset;
                 load(jpp.src_dt, reg_idx(inpr_i), aux_reg_input, input_offset,
                         is_tail_processing(bci));
-                if (utils::one_of(isa, avx2, avx2_vnni_2)) {
+                if (utils::one_of(isa_, avx2, avx2_vnni_2)) {
                     vcmpps(cvtvr, accvr, inpvr, _cmp_lt_os);
                     vblendvps(accvr, accvr, inpvr, cvtvr);
                     if (jpp.is_training)
@@ -972,7 +969,7 @@ inline void jit_uni_pool_kernel_t<isa>::max_step_fwd(int ur_w, int ur_bc,
             }
             if (jpp.is_training) {
                 if (with_c_tail_proccessing
-                        && (utils::one_of(isa, avx2, avx2_vnni_2))) {
+                        && (utils::one_of(isa_, avx2, avx2_vnni_2))) {
                     push_vmm_val(vmm_c_tail_mask.getIdx());
                     put_one_in_vmm();
                 }
@@ -980,7 +977,7 @@ inline void jit_uni_pool_kernel_t<isa>::max_step_fwd(int ur_w, int ur_bc,
                 uni_vpaddd(vmm_k_offset, vmm_k_offset, vmm_one);
 
                 if (with_c_tail_proccessing
-                        && (utils::one_of(isa, avx2, avx2_vnni_2)))
+                        && (utils::one_of(isa_, avx2, avx2_vnni_2)))
                     pop_vmm_val(vmm_c_tail_mask.getIdx());
             }
         }
@@ -1029,8 +1026,8 @@ inline void jit_uni_pool_kernel_t<isa>::max_step_fwd(int ur_w, int ur_bc,
     }
 }
 
-template <cpu_isa_t isa>
-inline void jit_uni_pool_kernel_t<isa>::max_step_bwd(int ur_w, int ur_bc,
+template <typename Vmm>
+inline void jit_uni_pool_kernel_t<Vmm>::max_step_bwd(int ur_w, int ur_bc,
         dim_t pad_l, dim_t pad_r, bool with_c_tail_proccessing) {
 
     auto iw = jpp.iw;
@@ -1106,7 +1103,7 @@ inline void jit_uni_pool_kernel_t<isa>::max_step_bwd(int ur_w, int ur_bc,
                 auto inp_offset = input_dt_size * aux_inp_offset;
                 load(input_dt, reg_idx(inpr_i), aux_reg_input, inp_offset,
                         is_tail_processing(bci));
-                if (isa == avx2) {
+                if (isa_ == avx2) {
                     vpcmpeqd(cvtvr, indvr, vmm_k_offset);
                     uni_vpxor(vmm_tmp, vmm_tmp, vmm_tmp);
                     vblendvps(vmm_tmp, vmm_tmp, outvr, cvtvr);
@@ -1122,14 +1119,14 @@ inline void jit_uni_pool_kernel_t<isa>::max_step_bwd(int ur_w, int ur_bc,
                 }
             }
 
-            if (with_c_tail_proccessing && (isa == avx2)) {
+            if (with_c_tail_proccessing && (isa_ == avx2)) {
                 push_vmm_val(vmm_c_tail_mask.getIdx());
                 put_one_in_vmm();
             }
 
             uni_vpaddd(vmm_k_offset, vmm_k_offset, vmm_one);
 
-            if (with_c_tail_proccessing && (isa == avx2))
+            if (with_c_tail_proccessing && (isa_ == avx2))
                 pop_vmm_val(vmm_c_tail_mask.getIdx());
         }
         add(aux_reg_input, input_dt_size * iw * input_c_off);
@@ -1153,8 +1150,8 @@ inline void jit_uni_pool_kernel_t<isa>::max_step_bwd(int ur_w, int ur_bc,
     }
 }
 
-template <cpu_isa_t isa>
-void jit_uni_pool_kernel_t<isa>::zero_diff_src(
+template <typename Vmm>
+void jit_uni_pool_kernel_t<Vmm>::zero_diff_src(
         int ur_bc, bool with_c_tail_proccessing) {
     const auto c_off = jpp.needs_f32_accum_for_bf16
             ? jpp.f32_accum_block_size
@@ -1216,8 +1213,8 @@ void jit_uni_pool_kernel_t<isa>::zero_diff_src(
     L(l_skip);
 }
 
-template <cpu_isa_t isa>
-void jit_uni_pool_kernel_t<isa>::generate() {
+template <typename Vmm>
+void jit_uni_pool_kernel_t<Vmm>::generate() {
 
     this->preamble();
 
@@ -1279,7 +1276,7 @@ void jit_uni_pool_kernel_t<isa>::generate() {
 
         if (jpp.alg == pooling_avg_exclude_padding
                 && (!with_c_tail_processing
-                        || (!utils::one_of(isa, avx2, avx2_vnni_2)))) {
+                        || (!utils::one_of(isa_, avx2, avx2_vnni_2)))) {
             // vmm_ker_area_h and vmm_c_tail_mask are stored in one register
             // so when vmm_c_tail_mask is used we need to load vmm_ker_area_h
             // exactly where this information is needed with the
@@ -1296,12 +1293,12 @@ void jit_uni_pool_kernel_t<isa>::generate() {
 
         if (jpp.alg == pooling_max && (jpp.is_training || jpp.is_backward)) {
             if (!with_c_tail_processing
-                    || (!utils::one_of(isa, avx2, avx2_vnni_2))) {
+                    || (!utils::one_of(isa_, avx2, avx2_vnni_2))) {
                 // The same situation as above(vmm_ker_area_h).
                 put_one_in_vmm();
             }
 
-            if (utils::one_of(isa, avx2, avx2_vnni_2)) {
+            if (utils::one_of(isa_, avx2, avx2_vnni_2)) {
                 mov(reg_shuf_mask, 0x0c080400);
             }
         }
@@ -1403,10 +1400,21 @@ void jit_uni_pool_kernel_t<isa>::generate() {
     io_.prepare_table_fp8();
 }
 
-template struct jit_uni_pool_kernel_t<avx2>;
-template struct jit_uni_pool_kernel_t<avx2_vnni_2>;
-template struct jit_uni_pool_kernel_t<avx512_core>;
-template struct jit_uni_pool_kernel_t<avx512_core_fp16>;
+jit_generator_t *jit_uni_pool_kernel_utils::create_kernel(
+        const jit_pool_conf_t &jpp, const memory_desc_t *dst_md,
+        cpu_isa_t isa) {
+    // The kernel is templated on the vector register type only, so all ISAs of
+    // the same vector length share a single instantiation.
+    REG_AVX512_ISA(
+            if (is_superset(isa,
+                        avx512_core)) return new jit_uni_pool_kernel_t<Zmm>(jpp,
+                    dst_md, isa));
+    REG_AVX2_ISA(
+            if (is_superset(isa, avx2)) return new jit_uni_pool_kernel_t<Ymm>(
+                    jpp, dst_md, isa));
+    assert(!"kernel is empty.");
+    return nullptr;
+}
 
 } // namespace x64
 } // namespace cpu

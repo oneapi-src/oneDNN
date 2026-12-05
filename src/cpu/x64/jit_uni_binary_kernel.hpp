@@ -68,7 +68,9 @@ protected:
     const int padding_tail_size_;
 };
 
-template <cpu_isa_t isa, typename Vmm>
+// The ISA is taken from `conf.isa` at runtime so that all ISAs sharing a vector
+// length reuse a single instantiation.
+template <typename Vmm>
 struct jit_uni_binary_kernel_t : public binary_kernel_t {
     DECLARE_CPU_JIT_AUX_FUNCTIONS(jit_uni_binary_kernel_t)
 
@@ -76,7 +78,7 @@ struct jit_uni_binary_kernel_t : public binary_kernel_t {
             ? xword
             : ((std::is_same<Vmm, Ymm>::value) ? yword : zword);
 
-    const bool is_avx512 = is_superset(isa, avx512_core);
+    const bool is_avx512 = is_superset(conf_.isa, avx512_core);
 
     const Reg64 reg_param_ = abi_param1;
     const Reg64 reg_src0_ = r8;

@@ -40,8 +40,42 @@ using namespace dnnl::impl::memory_tracking::names;
 using namespace dnnl::impl::utils;
 using namespace dnnl::impl::data_type;
 
-template <cpu_isa_t isa>
-void jit_uni_dw_convolution_fwd_t<isa>::execute_forward(
+status_t jit_uni_dw_convolution_fwd_base_t::pd_t::init(
+        const engine_t *engine, cpu_isa_t isa) {
+    using namespace data_type;
+    VDISPATCH_CONV(is_fwd(), VERBOSE_BAD_PROPKIND);
+    const data_type_t src_dt = src_md()->data_type;
+    const data_type_t dst_dt = dst_md()->data_type;
+    const bool src_dt_ok = isa == avx512_core_fp16 ? src_dt == f16
+            : isa == avx512_core ? utils::one_of(src_dt, f32, bf16)
+                                 : src_dt == f32;
+    VDISPATCH_CONV(src_dt_ok, VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(utils::one_of(dst_dt, src_dt, f32), VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(
+            expect_data_types(src_dt, src_dt, data_type::undef, dst_dt, f32),
+            VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(set_default_alg_kind(alg_kind::convolution_direct),
+            VERBOSE_BAD_ALGORITHM);
+    VDISPATCH_CONV(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "");
+    VDISPATCH_CONV(attr()->has_default_values(
+                           primitive_attr_t::skip_mask_t::post_ops, dst_dt),
+            VERBOSE_UNSUPPORTED_ATTR);
+    VDISPATCH_CONV(IMPLICATION(this->with_bias(),
+                           utils::one_of(this->desc()->bias_desc.data_type, f32,
+                                   bf16, f16)),
+            VERBOSE_UNSUPPORTED_BIAS_CFG);
+
+    // TODO: make `init_conf` assign initialized object to `jcp_`
+    CHECK(jit_uni_dw_conv_fwd_kernel_t::init_conf(jcp_, *desc(), src_md_,
+            weights_md_, bias_md_, dst_md_, attr_, isa));
+
+    auto scratchpad = scratchpad_registry().registrar();
+    jit_uni_dw_conv_fwd_kernel_t::init_scratchpad(scratchpad, jcp_);
+
+    return status::success;
+}
+
+void jit_uni_dw_convolution_fwd_base_t::execute_forward(
         const exec_ctx_t &ctx) const {
     const auto *jcp_ptr = &pd()->jcp_;
     auto src = CTX_IN_MEM(const char *, DNNL_ARG_SRC);
@@ -183,8 +217,38 @@ REG_AVX512_ISA(template struct jit_uni_dw_convolution_fwd_t<avx512_core_fp16>);
 REG_AVX512_ISA(template struct jit_uni_dw_convolution_fwd_t<avx512_core>);
 REG_AVX2_ISA(template struct jit_uni_dw_convolution_fwd_t<avx2>);
 
-template <cpu_isa_t isa>
-void jit_uni_dw_convolution_bwd_data_t<isa>::execute_backward_data(
+status_t jit_uni_dw_convolution_bwd_data_base_t::pd_t::init(
+        const engine_t *engine, cpu_isa_t isa) {
+    using namespace data_type;
+    VDISPATCH_CONV(desc()->prop_kind == prop_kind::backward_data,
+            VERBOSE_BAD_PROPKIND);
+    const data_type_t diff_src_dt = diff_src_md()->data_type;
+    const data_type_t diff_dst_dt = diff_dst_md()->data_type;
+    const bool diff_dst_dt_ok = isa == avx512_core
+            ? utils::one_of(diff_dst_dt, f32, bf16)
+            : diff_dst_dt == f32;
+    VDISPATCH_CONV(diff_dst_dt_ok, VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(utils::one_of(diff_src_dt, diff_dst_dt, f32),
+            VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(expect_data_types(diff_src_dt, diff_dst_dt, data_type::undef,
+                           diff_dst_dt, f32),
+            VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(set_default_alg_kind(alg_kind::convolution_direct),
+            VERBOSE_BAD_ALGORITHM);
+    VDISPATCH_CONV(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "");
+    VDISPATCH_CONV(attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
+
+    // TODO: make `init_conf` assign initialized object to `jcp_`
+    CHECK(jit_uni_dw_conv_bwd_data_kernel_t::init_conf(
+            jcp_, *desc(), diff_src_md_, weights_md_, diff_dst_md_, isa));
+
+    auto scratchpad = scratchpad_registry().registrar();
+    jit_uni_dw_conv_bwd_data_kernel_t::init_scratchpad(scratchpad, jcp_);
+
+    return status::success;
+}
+
+void jit_uni_dw_convolution_bwd_data_base_t::execute_backward_data(
         const exec_ctx_t &ctx) const {
     auto diff_dst = CTX_IN_MEM(const char *, DNNL_ARG_DIFF_DST);
     auto weights = CTX_IN_MEM(const char *, DNNL_ARG_WEIGHTS);
@@ -331,13 +395,48 @@ void jit_uni_dw_convolution_bwd_data_t<isa>::execute_backward_data(
 REG_AVX512_ISA(template struct jit_uni_dw_convolution_bwd_data_t<avx512_core>);
 REG_AVX2_ISA(template struct jit_uni_dw_convolution_bwd_data_t<avx2>);
 
-template <cpu_isa_t isa>
-jit_uni_dw_convolution_bwd_weights_t<isa>::jit_uni_dw_convolution_bwd_weights_t(
-        const pd_t *apd)
+status_t jit_uni_dw_convolution_bwd_weights_base_t::pd_t::init(
+        const engine_t *engine, cpu_isa_t isa) {
+    using namespace data_type;
+    VDISPATCH_CONV(desc()->prop_kind == prop_kind::backward_weights,
+            VERBOSE_BAD_PROPKIND);
+    const data_type_t src_dt = src_md()->data_type;
+    const data_type_t diff_wei_dt = diff_weights_md()->data_type;
+    const bool src_dt_ok = isa == avx512_core ? utils::one_of(src_dt, f32, bf16)
+                                              : src_dt == f32;
+    VDISPATCH_CONV(src_dt_ok, VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(
+            utils::one_of(diff_wei_dt, src_dt, f32), VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(expect_data_types(
+                           src_dt, diff_wei_dt, data_type::undef, src_dt, f32),
+            VERBOSE_UNSUPPORTED_DT);
+    VDISPATCH_CONV(set_default_alg_kind(alg_kind::convolution_direct),
+            VERBOSE_BAD_ALGORITHM);
+    VDISPATCH_CONV(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "");
+    VDISPATCH_CONV(attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
+    VDISPATCH_CONV(IMPLICATION(this->with_bias(),
+                           utils::one_of(this->desc()->diff_bias_desc.data_type,
+                                   f32, bf16)),
+            VERBOSE_UNSUPPORTED_BIAS_CFG);
+
+    const int max_threads = dnnl_in_parallel() ? 1 : dnnl_get_max_threads();
+
+    // TODO: make `init_conf` assign initialized object to `jcp_`
+    CHECK(jit_uni_dw_conv_bwd_weights_kernel_t::init_conf(jcp_, *desc(),
+            src_md_, diff_weights_md_, diff_bias_md_, diff_dst_md_, max_threads,
+            isa));
+
+    auto scratchpad = scratchpad_registry().registrar();
+    jit_uni_dw_conv_bwd_weights_kernel_t::init_scratchpad(scratchpad, jcp_);
+
+    return status::success;
+}
+
+jit_uni_dw_convolution_bwd_weights_base_t::
+        jit_uni_dw_convolution_bwd_weights_base_t(const pd_t *apd)
     : primitive_t(apd), acc_ker_(nullptr), kernel_(nullptr) {}
 
-template <cpu_isa_t isa>
-status_t jit_uni_dw_convolution_bwd_weights_t<isa>::execute(
+status_t jit_uni_dw_convolution_bwd_weights_base_t::execute(
         const exec_ctx_t &ctx) const {
     switch (pd()->jcp_.harness) {
         case harness_nxc:
@@ -359,8 +458,7 @@ status_t jit_uni_dw_convolution_bwd_weights_t<isa>::execute(
     return status::success;
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_backward_weights_nxc(
+void jit_uni_dw_convolution_bwd_weights_base_t::execute_backward_weights_nxc(
         const exec_ctx_t &ctx) const {
     const auto &jcp = pd()->jcp_;
 
@@ -484,8 +582,7 @@ void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_backward_weights_nxc(
     });
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_backward_weights(
+void jit_uni_dw_convolution_bwd_weights_base_t::execute_backward_weights(
         const exec_ctx_t &ctx) const {
     auto diff_dst = CTX_IN_MEM(const char *, DNNL_ARG_DIFF_DST);
     auto src = CTX_IN_MEM(const char *, DNNL_ARG_SRC);
@@ -616,8 +713,7 @@ void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_backward_weights(
 /* TODO: Performing a Parallel Reduction could potentially improve performance;
  * this should be explored in the future if further optimizations are required.
  */
-template <cpu_isa_t isa>
-void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_reduction_bf16(
+void jit_uni_dw_convolution_bwd_weights_base_t::execute_reduction_bf16(
         const exec_ctx_t &ctx) const {
 
     const auto &jcp = pd()->jcp_;
@@ -686,8 +782,7 @@ void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_reduction_bf16(
     }
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_reduction(
+void jit_uni_dw_convolution_bwd_weights_base_t::execute_reduction(
         const exec_ctx_t &ctx) const {
 
     const auto &jcp = pd()->jcp_;
@@ -748,8 +843,7 @@ void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_reduction(
     }
 }
 
-template <cpu_isa_t isa>
-void jit_uni_dw_convolution_bwd_weights_t<isa>::execute_reduction_nxc(
+void jit_uni_dw_convolution_bwd_weights_base_t::execute_reduction_nxc(
         const exec_ctx_t &ctx) const {
 
     const auto &jcp = pd()->jcp_;

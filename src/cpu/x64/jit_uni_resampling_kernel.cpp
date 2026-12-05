@@ -33,8 +33,8 @@ using tag_kind = jit_memory_tag_kind_t;
 
 #define GET_OFF(field) offsetof(jit_uni_resampling_args_t, field)
 
-template <cpu_isa_t isa, typename Vmm>
-jit_uni_resampling_kernel_t<isa, Vmm>::jit_uni_resampling_kernel_t(
+template <typename Vmm>
+jit_uni_resampling_kernel_t<Vmm>::jit_uni_resampling_kernel_t(
         const jit_resampling_conf_t &conf, const memory_desc_t *dst_md)
     : jit_uni_resampling_kernel_base_t(conf)
     , tail_size_(calculate_tail_size())
@@ -82,8 +82,8 @@ jit_uni_resampling_kernel_t<isa, Vmm>::jit_uni_resampling_kernel_t(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-bool jit_uni_resampling_kernel_t<isa, Vmm>::can_movntps_be_used() const {
+template <typename Vmm>
+bool jit_uni_resampling_kernel_t<Vmm>::can_movntps_be_used() const {
     const std::size_t alignment = simd_w_ * conf_.dst_dt_size;
 
     assert(alignment > 0 && conf_.dst_dt_size > 0
@@ -128,8 +128,8 @@ bool jit_uni_resampling_kernel_t<isa, Vmm>::can_movntps_be_used() const {
     return can_use_movntps;
 }
 
-template <cpu_isa_t isa, typename Vmm>
-int jit_uni_resampling_kernel_t<isa, Vmm>::calculate_tail_size() const {
+template <typename Vmm>
+int jit_uni_resampling_kernel_t<Vmm>::calculate_tail_size() const {
     dim_t tail_size = 0;
 
     if (conf_.tag_kind == tag_kind::nspc
@@ -146,10 +146,9 @@ int jit_uni_resampling_kernel_t<isa, Vmm>::calculate_tail_size() const {
     return static_cast<int>(tail_size);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-dim_t jit_uni_resampling_kernel_t<isa,
-        Vmm>::get_channels_to_compute_without_tail(const bool
-                is_tail_in_blocked_format) const {
+template <typename Vmm>
+dim_t jit_uni_resampling_kernel_t<Vmm>::get_channels_to_compute_without_tail(
+        const bool is_tail_in_blocked_format) const {
     assert(utils::one_of(conf_.tag_kind, tag_kind::blocked, tag_kind::nspc)
             && "Incorrect memory tag.");
 
@@ -169,9 +168,9 @@ dim_t jit_uni_resampling_kernel_t<isa,
     return c_to_compute_without_tail;
 }
 
-template <cpu_isa_t isa, typename Vmm>
+template <typename Vmm>
 std::map<data_type_t, io::io_saturation_conf_t>
-jit_uni_resampling_kernel_t<isa, Vmm>::create_saturation_vmm_map() const {
+jit_uni_resampling_kernel_t<Vmm>::create_saturation_vmm_map() const {
 
     std::map<data_type_t, io::io_saturation_conf_t> saturation_map {};
 
@@ -183,8 +182,8 @@ jit_uni_resampling_kernel_t<isa, Vmm>::create_saturation_vmm_map() const {
     return saturation_map;
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa,
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<
         Vmm>::get_params_for_linear_in_c_oriented_format() {
     mov(reg_src_ftl_, ptr[reg_param + GET_OFF(src)]);
     add(reg_src_ftl_, ptr[reg_param + GET_OFF(src_offset_front)]);
@@ -215,8 +214,8 @@ void jit_uni_resampling_kernel_t<isa,
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::preserve_zero_padding_in_post_ops(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::preserve_zero_padding_in_post_ops(
         const int data_idx) {
     Vmm vmm_data(data_idx);
     const Vmm vmm_zeros(vmm_tmp_.getIdx());
@@ -232,8 +231,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::preserve_zero_padding_in_post_ops(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::apply_postops(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::apply_postops(
         const int data_idx, const bool is_tail, const size_t offset) {
     binary_injector::rhs_arg_dynamic_params_t rhs_arg_params;
     const bool is_preserving_zero_padding_needed
@@ -255,8 +254,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::apply_postops(
         preserve_zero_padding_in_post_ops(data_idx);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::preserve_zero_padding(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::preserve_zero_padding(
         const dim_t c_to_compute_without_tail, const bool is_tail) {
     const dim_t c_to_compute_with_tail
             = is_tail ? utils::rnd_up(tail_size_, simd_w_) : 0;
@@ -277,8 +276,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::preserve_zero_padding(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::interpolate_c_oriented_format(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::interpolate_c_oriented_format(
         const c_oriented_generation_fn_t &generation_fn) {
     const dim_t c_with_padding = utils::rnd_up(conf_.c, conf_.inner_stride);
     const dim_t padding_size_to_preserve = c_with_padding - conf_.c;
@@ -298,8 +297,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::interpolate_c_oriented_format(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::nearest_ncsp_format() {
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::nearest_ncsp_format() {
     const Reg64 &reg_indices_h = reg_aux_src_0_;
     const Reg64 &reg_indices_w = reg_aux_src_1_;
     const Reg64 &reg_src_shifted = reg_aux_src_2_;
@@ -364,8 +363,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::nearest_ncsp_format() {
     L(oh_loop_end);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::compute_nearest_c_interpolate(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::compute_nearest_c_interpolate(
         const dim_t c_to_compute_without_tail, const bool is_tail) {
     const Reg64 &reg_c = reg_tmp_;
     const Reg64 &reg_src_shifted = reg_aux_src_0_;
@@ -408,10 +407,9 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::compute_nearest_c_interpolate(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa,
-        Vmm>::compute_ne_xf16_nearest_c_interpolate(const dim_t
-                c_to_compute_without_tail) {
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::compute_ne_xf16_nearest_c_interpolate(
+        const dim_t c_to_compute_without_tail) {
     const Reg64 &reg_c = reg_tmp_;
     const Reg64 &reg_src_shifted = reg_aux_src_0_;
 
@@ -451,10 +449,10 @@ void jit_uni_resampling_kernel_t<isa,
     L(c_loop_end);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::nearest_c_oriented_format(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::nearest_c_oriented_format(
         const bool is_tail_in_blocked_format) {
-    const bool has_ne_xf16_supported = isa == avx2_vnni_2
+    const bool has_ne_xf16_supported = conf_.isa == avx2_vnni_2
             && utils::one_of(
                     conf_.src_data_type, data_type::bf16, data_type::f16);
     const dim_t total_c_to_compute_without_tail
@@ -503,8 +501,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::nearest_c_oriented_format(
     L(loop_end);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::linear_ncsp_format() {
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::linear_ncsp_format() {
     const dim_t indices_stride
             = conf_.ow * conf_.oh * conf_.od * conf_.el_size_of_indices;
     const dim_t weights_stride = conf_.ow * conf_.oh * conf_.od * sizeof(float);
@@ -561,10 +559,9 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::linear_ncsp_format() {
     if (tail_size_ > 0) linear_interpolation(true);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa,
-        Vmm>::compute_ne_xf16_linear_c_interpolate(const dim_t
-                c_to_compute_without_tail) {
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::compute_ne_xf16_linear_c_interpolate(
+        const dim_t c_to_compute_without_tail) {
     const Reg64 &reg_c = reg_tmp_;
 
     const std::vector<std::reference_wrapper<const Vmm>> src_vmms
@@ -645,8 +642,8 @@ void jit_uni_resampling_kernel_t<isa,
     L(c_loop_end);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::compute_linear_c_interpolate(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::compute_linear_c_interpolate(
         const dim_t c_to_compute_without_tail, const bool is_tail) {
     const Reg64 &reg_c = reg_tmp_;
 
@@ -733,12 +730,13 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::compute_linear_c_interpolate(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::linear_c_oriented_format(
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::linear_c_oriented_format(
         const bool is_tail_in_blocked_format) {
     // Only supports NE_CONVERT instructions for xf16 when ndims <= 4
     // because there are no enough registers to process data
-    const bool has_ne_xf16_supported = isa == avx2_vnni_2 && conf_.ndims <= 4
+    const bool has_ne_xf16_supported = conf_.isa == avx2_vnni_2
+            && conf_.ndims <= 4
             && utils::one_of(
                     conf_.src_data_type, data_type::bf16, data_type::f16);
     const dim_t total_c_to_compute_without_tail
@@ -813,8 +811,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::linear_c_oriented_format(
     L(loop_end);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_resampling_kernel_t<isa, Vmm>::generate() {
+template <typename Vmm>
+void jit_uni_resampling_kernel_t<Vmm>::generate() {
     preamble();
 
     io_.init_bf16();
@@ -868,11 +866,8 @@ void jit_uni_resampling_kernel_t<isa, Vmm>::generate() {
         postops_injector_->prepare_table(/* generate = */ true);
 }
 
-template struct jit_uni_resampling_kernel_t<avx512_core_fp16, Zmm>;
-template struct jit_uni_resampling_kernel_t<avx512_core, Zmm>;
-template struct jit_uni_resampling_kernel_t<avx512_core, Ymm>;
-template struct jit_uni_resampling_kernel_t<avx2_vnni_2, Ymm>;
-template struct jit_uni_resampling_kernel_t<avx2, Ymm>;
+template struct jit_uni_resampling_kernel_t<Zmm>;
+template struct jit_uni_resampling_kernel_t<Ymm>;
 
 } // namespace x64
 } // namespace cpu

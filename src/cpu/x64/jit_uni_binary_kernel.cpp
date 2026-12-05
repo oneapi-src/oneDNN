@@ -90,8 +90,8 @@ int binary_kernel_t::get_tail_size() const {
     return nelems % simd_w_;
 }
 
-template <cpu_isa_t isa, typename Vmm>
-jit_uni_binary_kernel_t<isa, Vmm>::jit_uni_binary_kernel_t(
+template <typename Vmm>
+jit_uni_binary_kernel_t<Vmm>::jit_uni_binary_kernel_t(
         const binary_pd_t *pd, const jit_binary_conf_t &conf, bool tail_kernel)
     : binary_kernel_t(
               vreg_traits_t<Vmm>::vlen, pd, conf, jit_name(), tail_kernel)
@@ -102,7 +102,7 @@ jit_uni_binary_kernel_t<isa, Vmm>::jit_uni_binary_kernel_t(
             = {conf_.src0_type, conf_.src1_type, conf_.dst_type};
     if (conf.is_ternary_op) dts.emplace(conf_.src2_type);
 
-    io_ = io::jit_io_multi_dt_helper_t<Vmm>(this, isa, dts, {false},
+    io_ = io::jit_io_multi_dt_helper_t<Vmm>(this, conf_.isa, dts, {false},
             io::io_tail_conf_t {simd_w_, tail_size_, tail_opmask_,
                     vmm_tail_vmask_.getIdx(), reg_tmp_},
             io::io_emu_bf16_conf_t {vreg_bf16_emu_1_, vreg_bf16_emu_2_,
@@ -113,9 +113,9 @@ jit_uni_binary_kernel_t<isa, Vmm>::jit_uni_binary_kernel_t(
     init();
 }
 
-template <cpu_isa_t isa, typename Vmm>
+template <typename Vmm>
 std::map<data_type_t, io::io_saturation_conf_t>
-jit_uni_binary_kernel_t<isa, Vmm>::create_saturation_vmm_map() const {
+jit_uni_binary_kernel_t<Vmm>::create_saturation_vmm_map() const {
 
     std::map<data_type_t, io::io_saturation_conf_t> saturation_map {};
 
@@ -127,13 +127,13 @@ jit_uni_binary_kernel_t<isa, Vmm>::create_saturation_vmm_map() const {
     return saturation_map;
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::init() {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::init() {
     if (conf_.with_postops) init_post_ops_injector();
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::init_post_ops_injector() {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::init_post_ops_injector() {
     const memory_desc_wrapper dst_d(pd_->dst_md(0));
     const auto &po = pd_->attr()->post_ops_;
 
@@ -153,8 +153,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::init_post_ops_injector() {
                     this, po, bsp, esp, /* inject_sum = */ conf_.do_sum);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::apply_postops(int unroll, bool tail) {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::apply_postops(int unroll, bool tail) {
     // The sum post-op reads the destination through the same rhs parameters as
     // a binary post-op, so they have to be filled for either one.
     if (conf_.with_binary || conf_.do_sum) {
@@ -185,8 +185,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::apply_postops(int unroll, bool tail) {
         postops_injector_->compute_vector_range(1, unroll + vmm_start_idx_);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::load_kernel_params() {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::load_kernel_params() {
     if (is_src1_outer_dims_tail_)
         mov(reg_outer_dims_range_,
                 ptr[reg_param_ + PARAM_OFF(spat_offt_count)]);
@@ -215,29 +215,29 @@ void jit_uni_binary_kernel_t<isa, Vmm>::load_kernel_params() {
 // Note: unlike `src1_ptr(...)` and `dst_ptr(...)`, `offt` here is specified in
 // the number of elements without multiplying it by dt_size. See a comment for
 // `reg_offt_src0_` in the header file for more details.
-template <cpu_isa_t isa, typename Vmm>
-Address jit_uni_binary_kernel_t<isa, Vmm>::src0_ptr(size_t offt) {
+template <typename Vmm>
+Address jit_uni_binary_kernel_t<Vmm>::src0_ptr(size_t offt) {
     const int src0_type_size
             = static_cast<int>(types::data_type_size(conf_.src0_type));
     return vmmword[reg_src0_ + reg_offt_src0_ * src0_type_size
             + offt * src0_type_size];
 }
 
-template <cpu_isa_t isa, typename Vmm>
-Address jit_uni_binary_kernel_t<isa, Vmm>::src1_ptr(size_t offt) {
+template <typename Vmm>
+Address jit_uni_binary_kernel_t<Vmm>::src1_ptr(size_t offt) {
     return vmmword[reg_src1_ + reg_offt_src1_ + offt];
 }
 
-template <cpu_isa_t isa, typename Vmm>
-Address jit_uni_binary_kernel_t<isa, Vmm>::src2_ptr(size_t offt) {
+template <typename Vmm>
+Address jit_uni_binary_kernel_t<Vmm>::src2_ptr(size_t offt) {
     const int src2_type_size
             = static_cast<int>(types::data_type_size(conf_.src2_type));
     return vmmword[reg_src2_ + reg_offt_src0_ * src2_type_size
             + offt * src2_type_size];
 }
 
-template <cpu_isa_t isa, typename Vmm>
-Address jit_uni_binary_kernel_t<isa, Vmm>::dst_ptr(size_t offt) {
+template <typename Vmm>
+Address jit_uni_binary_kernel_t<Vmm>::dst_ptr(size_t offt) {
     const int src0_type_size
             = static_cast<int>(types::data_type_size(conf_.src0_type));
     const auto &reg_offt_dst
@@ -245,8 +245,8 @@ Address jit_uni_binary_kernel_t<isa, Vmm>::dst_ptr(size_t offt) {
     return vmmword[reg_dst_ + reg_offt_dst + offt];
 }
 
-template <cpu_isa_t isa, typename Vmm>
-unsigned int jit_uni_binary_kernel_t<isa, Vmm>::cmp_predicate(alg_kind_t alg) {
+template <typename Vmm>
+unsigned int jit_uni_binary_kernel_t<Vmm>::cmp_predicate(alg_kind_t alg) {
     using namespace alg_kind;
     switch (alg) {
         case binary_ge: return _cmp_nlt_us;
@@ -259,8 +259,8 @@ unsigned int jit_uni_binary_kernel_t<isa, Vmm>::cmp_predicate(alg_kind_t alg) {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::perform_op(
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::perform_op(
         const Vmm &v0, const Vmm &v1, const Vmm &s_src0, const Vmm &s_src1) {
     using namespace alg_kind;
     const auto alg = pd_->desc()->alg_kind;
@@ -297,8 +297,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::perform_op(
         assert(!"unsupported operation!");
 }
 
-template <cpu_isa_t isa, typename Vmm>
-Opmask jit_uni_binary_kernel_t<isa, Vmm>::get_select_opmask(int reg_idx) {
+template <typename Vmm>
+Opmask jit_uni_binary_kernel_t<Vmm>::get_select_opmask(int reg_idx) {
     switch (reg_idx) {
         case 0: return k5;
         case 1: return k6;
@@ -307,8 +307,8 @@ Opmask jit_uni_binary_kernel_t<isa, Vmm>::get_select_opmask(int reg_idx) {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::perform_ternary_op(const Vmm &v0,
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::perform_ternary_op(const Vmm &v0,
         const Vmm &v1, const Vmm &cond, const Vmm &s_src0, const Vmm &s_src1,
         int reg_idx) {
     using namespace alg_kind;
@@ -350,18 +350,18 @@ void jit_uni_binary_kernel_t<isa, Vmm>::perform_ternary_op(const Vmm &v0,
         assert(!"unsupported operation!");
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::prepare_isa_kernel() {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::prepare_isa_kernel() {
     if (conf_.is_bf16) io_.init_bf16();
     if (tail_size_ > 0) io_.prepare_tail_mask();
-    if (conf_.is_src_different_layouts && is_superset(isa, avx2)) {
+    if (conf_.is_src_different_layouts && is_superset(conf_.isa, avx2)) {
         io_.init_full_mask();
         io_.prepare_full_mask();
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::compute_bcast(bool tail) {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::compute_bcast(bool tail) {
     if (conf_.broadcast_src1_value) {
         if (conf_.is_i8)
             uni_vpxor(xreg_bcast_src1_, xreg_bcast_src1_, xreg_bcast_src1_);
@@ -371,8 +371,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::compute_bcast(bool tail) {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::load_src1(
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::load_src1(
         const Vmm &vreg_src1, const int offt, bool tail) {
     if (conf_.is_src_different_layouts) {
         // if different layouts, gather data with strides
@@ -406,8 +406,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::load_src1(
                         vreg_src1, tail);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::store(int unroll, bool tail) {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::store(int unroll, bool tail) {
     for (int i = 0; i < unroll; i++) {
         const Vmm vreg_tmp_src0 = Vmm(i + vmm_start_idx_);
         const int offt = simd_w_ * i;
@@ -458,8 +458,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::store(int unroll, bool tail) {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::compute_ne_xf16_dst_body(
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::compute_ne_xf16_dst_body(
         int unroll, bool tail) {
     const Vmm vreg_tmp = conf_.is_src_different_layouts
             ? vmm_gathered_src_
@@ -521,9 +521,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::compute_ne_xf16_dst_body(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::compute_dst_body(
-        int unroll, bool tail) {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::compute_dst_body(int unroll, bool tail) {
     for (int i = 0; i < unroll; i++) {
         const Vmm vreg_tmp_src0 = Vmm(i + vmm_start_idx_);
         const Vmm vreg_tmp = conf_.is_src_different_layouts
@@ -549,15 +548,15 @@ void jit_uni_binary_kernel_t<isa, Vmm>::compute_dst_body(
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::compute_dst(int unroll, bool tail) {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::compute_dst(int unroll, bool tail) {
     // When src1 supports but src0 does not support ne convert instructions
     // we only call compute_ne_xf16_dst_body() when loading src1 is needed
     if (!tail
             && IMPLICATION(is_xf16(conf_.src1_type),
                     offt_src1_ && !conf_.is_src_different_layouts)
-            && (is_ne_xf16_supported(isa, conf_.src0_type)
-                    || is_ne_xf16_supported(isa, conf_.src1_type))
+            && (is_ne_xf16_supported(conf_.isa, conf_.src0_type)
+                    || is_ne_xf16_supported(conf_.isa, conf_.src1_type))
             && !conf_.is_ternary_op)
         compute_ne_xf16_dst_body(unroll, tail);
     else
@@ -568,8 +567,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::compute_dst(int unroll, bool tail) {
     store(unroll, tail);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::forward() {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::forward() {
     Label unroll_loop, unroll_loop_tail, nelems_tail, end;
 
     const int src1_type_size
@@ -687,8 +686,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::forward() {
     if (conf_.is_src_different_layouts) pop(reg_src1_);
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::forward_over_outer_dims() {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::forward_over_outer_dims() {
     const int dst_type_size
             = static_cast<int>(types::data_type_size(conf_.dst_type));
     const dim_t outer_dims_size = conf_.outer_dims * dst_type_size;
@@ -715,8 +714,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::forward_over_outer_dims() {
     }
 }
 
-template <cpu_isa_t isa, typename Vmm>
-void jit_uni_binary_kernel_t<isa, Vmm>::generate() {
+template <typename Vmm>
+void jit_uni_binary_kernel_t<Vmm>::generate() {
     preamble();
     load_kernel_params();
     prepare_isa_kernel();
@@ -735,14 +734,8 @@ void jit_uni_binary_kernel_t<isa, Vmm>::generate() {
 
 #undef PARAM_OFF
 
-template struct jit_uni_binary_kernel_t<avx512_core_fp16, Zmm>;
-template struct jit_uni_binary_kernel_t<avx512_core_fp16, Ymm>;
-template struct jit_uni_binary_kernel_t<avx512_core_bf16, Zmm>;
-template struct jit_uni_binary_kernel_t<avx512_core_bf16, Ymm>;
-template struct jit_uni_binary_kernel_t<avx512_core, Zmm>;
-template struct jit_uni_binary_kernel_t<avx512_core, Ymm>;
-template struct jit_uni_binary_kernel_t<avx2_vnni_2, Ymm>;
-template struct jit_uni_binary_kernel_t<avx2, Ymm>;
+template struct jit_uni_binary_kernel_t<Zmm>;
+template struct jit_uni_binary_kernel_t<Ymm>;
 
 } // namespace x64
 } // namespace cpu

@@ -42,54 +42,24 @@ struct trans_context_t;
 bool is_supported_dt(cpu_isa_t isa, data_type_t dt, bool is_fwd);
 } // namespace jit_uni_pooling_utils
 
-template <cpu_isa_t isa>
-struct jit_uni_pooling_fwd_t : public primitive_t {
+// The implementation is compiled once for all ISAs; `isa` is a runtime
+// argument of `pd_t::init`. `jit_uni_pooling_fwd_t` below only provides a
+// distinct type per ISA for implementation lists.
+struct jit_uni_pooling_fwd_base_t : public primitive_t {
     struct pd_t : public cpu_pooling_fwd_pd_t {
         using cpu_pooling_fwd_pd_t::cpu_pooling_fwd_pd_t;
 
-        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit:", jpp_.isa, ""),
-                jit_uni_pooling_fwd_t);
-
-        status_t init(const engine_t *engine) {
-            VDISPATCH_POOLING(is_fwd(), VERBOSE_BAD_PROPKIND);
-            VDISPATCH_POOLING(
-                    !has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "src");
-
-            const auto d_type = src_md()->data_type;
-            VDISPATCH_POOLING(d_type == dst_md()->data_type
-                            && jit_uni_pooling_utils::is_supported_dt(
-                                    isa, d_type, /* is_fwd = */ true),
-                    VERBOSE_UNSUPPORTED_DT);
-
-            VDISPATCH_POOLING(
-                    attr()->has_default_values(
-                            primitive_attr_t::skip_mask_t::post_ops, d_type),
-                    VERBOSE_UNSUPPORTED_ATTR);
-            VDISPATCH_POOLING(!is_dilated(), VERBOSE_UNSUPPORTED_FEATURE,
-                    "does not support dilations");
-            VDISPATCH_POOLING(set_default_params() == status::success,
-                    VERBOSE_UNSUPPORTED_TAG);
-
-            const bool is_training
-                    = desc_.prop_kind == prop_kind::forward_training;
-            if (desc()->alg_kind == alg_kind::pooling_max && is_training)
-                init_default_ws();
-
-            CHECK(jit_uni_pool_kernel_t<isa>::init_conf(jpp_, attr_, this));
-
-            auto scratchpad = scratchpad_registry().registrar();
-            jit_uni_pool_kernel_t<isa>::init_scratchpad(jpp_, scratchpad);
-
-            return status::success;
-        }
-
         jit_pool_conf_t jpp_;
+        // `jpp_.isa` may be promoted beyond the implementation ISA, while the
+        // kernel needs the latter to pick its code paths.
+        cpu_isa_t isa_ = isa_undef;
+
+    protected:
+        status_t init(const engine_t *engine, cpu_isa_t isa);
     };
 
-    explicit jit_uni_pooling_fwd_t(const pd_t *apd);
-    jit_uni_pooling_fwd_t(jit_uni_pooling_fwd_t &&) = default;
-    jit_uni_pooling_fwd_t &operator=(jit_uni_pooling_fwd_t &&) = default;
-    ~jit_uni_pooling_fwd_t() override;
+    explicit jit_uni_pooling_fwd_base_t(const pd_t *apd);
+    ~jit_uni_pooling_fwd_base_t() override;
 
     status_t init(engine_t *engine) override;
 
@@ -108,56 +78,42 @@ private:
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
     status_t init_ncsp_trans_ctx();
 
-    std::unique_ptr<jit_uni_pool_kernel_t<isa>> kernel_;
+    std::unique_ptr<jit_generator_t> kernel_;
     std::unique_ptr<jit_uni_pooling_utils::trans_context_t> trans_ctx_;
 };
 
 template <cpu_isa_t isa>
-struct jit_uni_pooling_bwd_t : public primitive_t {
+struct jit_uni_pooling_fwd_t : public jit_uni_pooling_fwd_base_t {
+    struct pd_t : public jit_uni_pooling_fwd_base_t::pd_t {
+        using base_pd_t = jit_uni_pooling_fwd_base_t::pd_t;
+        using base_pd_t::base_pd_t;
+
+        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit:", jpp_.isa, ""),
+                jit_uni_pooling_fwd_t);
+
+        status_t init(const engine_t *engine) {
+            return base_pd_t::init(engine, isa);
+        }
+    };
+
+    explicit jit_uni_pooling_fwd_t(const pd_t *apd)
+        : jit_uni_pooling_fwd_base_t(apd) {}
+};
+
+// See `jit_uni_pooling_fwd_base_t` for the reasoning behind the base class.
+struct jit_uni_pooling_bwd_base_t : public primitive_t {
     struct pd_t : public cpu_pooling_bwd_pd_t {
         using cpu_pooling_bwd_pd_t::cpu_pooling_bwd_pd_t;
 
-        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit:", jpp_.isa, ""),
-                jit_uni_pooling_bwd_t);
-
-        status_t init(const engine_t *engine) {
-            VDISPATCH_POOLING(set_default_params() == status::success,
-                    VERBOSE_UNSUPPORTED_TAG);
-            VDISPATCH_POOLING(!is_fwd(), VERBOSE_BAD_PROPKIND);
-            VDISPATCH_POOLING(
-                    !has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "src");
-            const auto d_type = diff_src_md()->data_type;
-            VDISPATCH_POOLING(d_type == diff_dst_md()->data_type
-                            && jit_uni_pooling_utils::is_supported_dt(
-                                    isa, d_type, /* is_fwd = */ false),
-                    VERBOSE_UNSUPPORTED_DT);
-            VDISPATCH_POOLING(
-                    attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
-            VDISPATCH_POOLING(!is_dilated(), VERBOSE_UNSUPPORTED_FEATURE,
-                    "does not support dilations");
-
-            if (desc()->alg_kind == alg_kind::pooling_max) {
-                const auto ws_dt = hint_fwd_pd_->workspace_md()->data_type;
-                init_default_ws(ws_dt);
-                VDISPATCH_POOLING(
-                        compare_ws(hint_fwd_pd_), VERBOSE_WS_MISMATCH);
-            }
-
-            CHECK(jit_uni_pool_kernel_t<isa>::init_conf(jpp_, attr_, this));
-
-            auto scratchpad = scratchpad_registry().registrar();
-            jit_uni_pool_kernel_t<isa>::init_scratchpad(jpp_, scratchpad);
-
-            return status::success;
-        }
-
         jit_pool_conf_t jpp_;
+        cpu_isa_t isa_ = isa_undef;
+
+    protected:
+        status_t init(const engine_t *engine, cpu_isa_t isa);
     };
 
-    explicit jit_uni_pooling_bwd_t(const pd_t *apd);
-    jit_uni_pooling_bwd_t(jit_uni_pooling_bwd_t &&) = default;
-    jit_uni_pooling_bwd_t &operator=(jit_uni_pooling_bwd_t &&) = default;
-    ~jit_uni_pooling_bwd_t() override;
+    explicit jit_uni_pooling_bwd_base_t(const pd_t *apd);
+    ~jit_uni_pooling_bwd_base_t() override;
 
     status_t init(engine_t *engine) override;
 
@@ -182,8 +138,26 @@ private:
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
     status_t init_ncsp_trans_ctx();
 
-    std::unique_ptr<jit_uni_pool_kernel_t<isa>> kernel_;
+    std::unique_ptr<jit_generator_t> kernel_;
     std::unique_ptr<jit_uni_pooling_utils::trans_context_t> trans_ctx_;
+};
+
+template <cpu_isa_t isa>
+struct jit_uni_pooling_bwd_t : public jit_uni_pooling_bwd_base_t {
+    struct pd_t : public jit_uni_pooling_bwd_base_t::pd_t {
+        using base_pd_t = jit_uni_pooling_bwd_base_t::pd_t;
+        using base_pd_t::base_pd_t;
+
+        DECLARE_COMMON_PD_T(JIT_IMPL_NAME_HELPER("jit:", jpp_.isa, ""),
+                jit_uni_pooling_bwd_t);
+
+        status_t init(const engine_t *engine) {
+            return base_pd_t::init(engine, isa);
+        }
+    };
+
+    explicit jit_uni_pooling_bwd_t(const pd_t *apd)
+        : jit_uni_pooling_bwd_base_t(apd) {}
 };
 
 } // namespace x64

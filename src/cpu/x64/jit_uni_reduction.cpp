@@ -201,24 +201,13 @@ status_t jit_uni_reduction_t::get_proper_kernel(
         const memory_desc_t *dst_md, const jit_reduction_conf_t &conf) {
     using namespace data_type;
 
-    if (conf.isa == avx512_core_fp16)
+    if (is_superset(conf.isa, avx512_core))
         return safe_ptr_assign(kernel_,
-                new jit_uni_reduction_kernel_t<avx512_core_fp16>(conf, dst_md));
-    if (conf.isa == avx512_core_bf16)
+                new jit_uni_reduction_kernel_t<Xbyak::Zmm>(conf, dst_md));
+    else if (is_superset(conf.isa, avx2))
         return safe_ptr_assign(kernel_,
-                new jit_uni_reduction_kernel_t<avx512_core_bf16>(conf, dst_md));
-    else if (conf.isa == avx512_core)
-        return safe_ptr_assign(kernel_,
-                new jit_uni_reduction_kernel_t<avx512_core>(conf, dst_md));
-    else if (is_superset(conf.isa, avx2)) {
-        if (conf.isa == avx2_vnni_2) {
-            return safe_ptr_assign(kernel_,
-                    new jit_uni_reduction_kernel_t<avx2_vnni_2>(conf, dst_md));
-        } else {
-            return safe_ptr_assign(kernel_,
-                    new jit_uni_reduction_kernel_t<avx2>(conf, dst_md));
-        }
-    } else
+                new jit_uni_reduction_kernel_t<Xbyak::Ymm>(conf, dst_md));
+    else
         return status::runtime_error;
 }
 

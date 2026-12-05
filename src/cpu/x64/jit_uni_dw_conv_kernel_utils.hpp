@@ -36,7 +36,6 @@ namespace impl {
 namespace cpu {
 namespace x64 {
 
-template <cpu_isa_t isa>
 struct jit_uni_dw_conv_fwd_kernel_t {
 
     jit_uni_dw_conv_fwd_kernel_t(
@@ -51,7 +50,7 @@ struct jit_uni_dw_conv_fwd_kernel_t {
     static status_t init_conf(jit_conv_conf_t &jcp,
             const convolution_desc_t &cd, memory_desc_t &src_md,
             memory_desc_t &weights_md, memory_desc_t &bias_md,
-            memory_desc_t &dst_md, primitive_attr_t &attr);
+            memory_desc_t &dst_md, primitive_attr_t &attr, cpu_isa_t isa);
 
     static void init_scratchpad(memory_tracking::registrar_t &scratchpad,
             const jit_conv_conf_t &jcp);
@@ -64,7 +63,6 @@ private:
     DNNL_DISALLOW_COPY_AND_ASSIGN(jit_uni_dw_conv_fwd_kernel_t)
 };
 
-template <cpu_isa_t isa>
 struct jit_uni_dw_conv_bwd_data_kernel_t {
 
     jit_uni_dw_conv_bwd_data_kernel_t(const jit_conv_conf_t &ajcp);
@@ -77,7 +75,8 @@ struct jit_uni_dw_conv_bwd_data_kernel_t {
 
     static status_t init_conf(jit_conv_conf_t &jcp,
             const convolution_desc_t &cd, memory_desc_t &diff_src_md,
-            memory_desc_t &weights_md, memory_desc_t &diff_dst_md);
+            memory_desc_t &weights_md, memory_desc_t &diff_dst_md,
+            cpu_isa_t isa);
 
     static void init_scratchpad(memory_tracking::registrar_t &scratchpad,
             const jit_conv_conf_t &jcp);
@@ -89,7 +88,6 @@ private:
     DNNL_DISALLOW_COPY_AND_ASSIGN(jit_uni_dw_conv_bwd_data_kernel_t)
 };
 
-template <cpu_isa_t isa>
 struct jit_uni_dw_conv_bwd_weights_kernel_t {
 
     jit_uni_dw_conv_bwd_weights_kernel_t(const jit_conv_conf_t &ajcp);
@@ -103,7 +101,7 @@ struct jit_uni_dw_conv_bwd_weights_kernel_t {
     static status_t init_conf(jit_conv_conf_t &jcp,
             const convolution_desc_t &cd, memory_desc_t &src_md,
             memory_desc_t &diff_weights_md, memory_desc_t &diff_bias_md,
-            memory_desc_t &diff_dst_md, int nthreads);
+            memory_desc_t &diff_dst_md, int nthreads, cpu_isa_t isa);
 
     static void init_scratchpad(memory_tracking::registrar_t &scratchpad,
             const jit_conv_conf_t &jcp);

@@ -32,22 +32,22 @@ namespace impl {
 namespace cpu {
 namespace x64 {
 
-template <cpu_isa_t isa>
-struct jit_uni_lrn_fwd_t : public primitive_t {
+// The implementation is compiled once for all ISAs; `isa` is a runtime
+// argument of `pd_t::init`. `jit_uni_lrn_fwd_t` below only provides a distinct
+// type per ISA for implementation lists.
+struct jit_uni_lrn_fwd_base_t : public primitive_t {
     struct pd_t : public cpu_lrn_fwd_pd_t {
         using cpu_lrn_fwd_pd_t::cpu_lrn_fwd_pd_t;
 
-        DECLARE_COMMON_PD_T(
-                JIT_IMPL_NAME_HELPER("jit:", isa, ""), jit_uni_lrn_fwd_t);
-
-        status_t init(const engine_t *engine);
-
         format_tag_t dat_tag_;
+        cpu_isa_t isa_ = isa_undef;
+
+    protected:
+        status_t init(const engine_t *engine, cpu_isa_t isa);
     };
 
-    jit_uni_lrn_fwd_t(const pd_t *apd);
-
-    ~jit_uni_lrn_fwd_t() override;
+    explicit jit_uni_lrn_fwd_base_t(const pd_t *apd);
+    ~jit_uni_lrn_fwd_base_t() override;
 
     status_t init(engine_t *engine) override;
 
@@ -59,27 +59,40 @@ private:
     status_t execute_forward(const exec_ctx_t &ctx) const;
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
 
-    std::unique_ptr<jit_uni_lrn_fwd_kernel_t<isa>> ker_, ker_first_, ker_last_;
-    static constexpr int VECTOR_LENGTH
-            = jit_uni_lrn_fwd_kernel_t<isa>::VECTOR_LENGTH;
+    std::unique_ptr<jit_generator_t> ker_, ker_first_, ker_last_;
 };
 
 template <cpu_isa_t isa>
-struct jit_uni_lrn_bwd_t : public primitive_t {
+struct jit_uni_lrn_fwd_t : public jit_uni_lrn_fwd_base_t {
+    struct pd_t : public jit_uni_lrn_fwd_base_t::pd_t {
+        using base_pd_t = jit_uni_lrn_fwd_base_t::pd_t;
+        using base_pd_t::base_pd_t;
+
+        DECLARE_COMMON_PD_T(
+                JIT_IMPL_NAME_HELPER("jit:", isa, ""), jit_uni_lrn_fwd_t);
+
+        status_t init(const engine_t *engine) {
+            return base_pd_t::init(engine, isa);
+        }
+    };
+
+    explicit jit_uni_lrn_fwd_t(const pd_t *apd) : jit_uni_lrn_fwd_base_t(apd) {}
+};
+
+// See `jit_uni_lrn_fwd_base_t` for the reasoning behind the base class.
+struct jit_uni_lrn_bwd_base_t : public primitive_t {
     struct pd_t : public cpu_lrn_bwd_pd_t {
         using cpu_lrn_bwd_pd_t::cpu_lrn_bwd_pd_t;
 
-        DECLARE_COMMON_PD_T(
-                JIT_IMPL_NAME_HELPER("jit:", isa, ""), jit_uni_lrn_bwd_t);
-
-        status_t init(const engine_t *engine);
-
         format_tag_t dat_tag_;
+        cpu_isa_t isa_ = isa_undef;
+
+    protected:
+        status_t init(const engine_t *engine, cpu_isa_t isa);
     };
 
-    jit_uni_lrn_bwd_t(const pd_t *apd);
-
-    ~jit_uni_lrn_bwd_t() override;
+    explicit jit_uni_lrn_bwd_base_t(const pd_t *apd);
+    ~jit_uni_lrn_bwd_base_t() override;
 
     status_t init(engine_t *engine) override;
 
@@ -91,9 +104,24 @@ private:
     status_t execute_backward(const exec_ctx_t &ctx) const;
     const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
 
-    std::unique_ptr<jit_uni_lrn_bwd_kernel_t<isa>> ker_, ker_first_, ker_last_;
-    static constexpr int VECTOR_LENGTH
-            = jit_uni_lrn_bwd_kernel_t<isa>::VECTOR_LENGTH;
+    std::unique_ptr<jit_generator_t> ker_, ker_first_, ker_last_;
+};
+
+template <cpu_isa_t isa>
+struct jit_uni_lrn_bwd_t : public jit_uni_lrn_bwd_base_t {
+    struct pd_t : public jit_uni_lrn_bwd_base_t::pd_t {
+        using base_pd_t = jit_uni_lrn_bwd_base_t::pd_t;
+        using base_pd_t::base_pd_t;
+
+        DECLARE_COMMON_PD_T(
+                JIT_IMPL_NAME_HELPER("jit:", isa, ""), jit_uni_lrn_bwd_t);
+
+        status_t init(const engine_t *engine) {
+            return base_pd_t::init(engine, isa);
+        }
+    };
+
+    explicit jit_uni_lrn_bwd_t(const pd_t *apd) : jit_uni_lrn_bwd_base_t(apd) {}
 };
 
 } // namespace x64
