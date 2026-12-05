@@ -145,11 +145,16 @@ TEST(pd_next_impl, TestEltwiseImpl) {
     memory::desc md(
             {8, 32, 4, 4}, memory::data_type::f32, memory::format_tag::nChw8c);
 
-    eltwise_forward::primitive_desc epd(eng, prop_kind::forward_training,
-            algorithm::eltwise_relu, md, md, 0.f);
+    auto make_pd = [&]() {
+        return eltwise_forward::primitive_desc(eng, prop_kind::forward_training,
+                algorithm::eltwise_relu, md, md, 0.f);
+    };
 
+    // Populate the primitive cache so the fresh iterator starts at a hit.
+    eltwise_forward e0(make_pd());
+    auto epd = make_pd();
     std::string impl0(epd.impl_info_str());
-    eltwise_forward e0(epd);
+    ASSERT_EQ(impl0, query_impl_info(e0.get_primitive_desc()));
 
     while (epd.next_impl()) {
         std::string impl1(epd.impl_info_str());

@@ -132,14 +132,15 @@ private:
     status_t operator()(primitive_desc_t **pd, const op_desc_t *adesc,
             const primitive_attr_t *attr, const engine_t *engine,
             const primitive_desc_t *hint_fwd, int pd_iterator_offset,
-            int skip_idx, const engine_t *src_engine = nullptr,
+            int impl_list_idx, int skip_idx,
+            const engine_t *src_engine = nullptr,
             const engine_t *dst_engine = nullptr) const {
         assert(create_pd_func_);
         if (!create_pd_func_) return status::runtime_error;
         auto status = create_pd_func_(
                 pd, adesc, attr, engine, hint_fwd, src_engine, dst_engine);
         if (status == status::success) {
-            (*pd)->init_pd_iterator_offset(pd_iterator_offset);
+            (*pd)->init_pd_iterator_position(pd_iterator_offset, impl_list_idx);
             (*pd)->init_skip_idx(skip_idx);
         }
         return status;

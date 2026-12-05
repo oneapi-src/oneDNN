@@ -80,14 +80,19 @@ struct primitive_desc_iterator_t {
                 engine_, op_desc_.get(), &attr_, offset_, hint_mds, skip_idx_);
 
         pd_ = primitive_cache().get_pd(key);
-        if (pd_) { return *this; }
+        if (pd_) {
+            // The cache offset counts valid implementations, not list entries.
+            idx_ = pd_->impl_list_idx();
+            assert(idx_ >= 0 && idx_ < last_idx_);
+            return *this;
+        }
 
         while (++idx_ != last_idx_) {
             if (idx_ == skip_idx_) continue;
             primitive_desc_t *candidate_pd = nullptr;
             auto s = impl_list_[idx_](&candidate_pd, op_desc_.get(), &attr_,
-                    engine_, hint_fwd_pd_, offset_, skip_idx_, src_engine_,
-                    dst_engine_);
+                    engine_, hint_fwd_pd_, offset_, idx_, skip_idx_,
+                    src_engine_, dst_engine_);
             if (s == status::success) {
                 pd_.reset(candidate_pd);
                 break;

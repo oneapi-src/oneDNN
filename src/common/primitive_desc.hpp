@@ -513,6 +513,7 @@ struct primitive_desc_t {
     virtual const char *name() const = 0;
 
     int pd_iterator_offset() const { return pd_iterator_offset_; }
+    int impl_list_idx() const { return impl_list_idx_; }
     int skip_idx() const { return skip_idx_; }
 
     bool has_large_buffers() const {
@@ -545,6 +546,7 @@ protected:
     primitive_attr_t attr_;
     primitive_kind_t kind_;
     int pd_iterator_offset_;
+    int impl_list_idx_ = -1;
     int skip_idx_;
 
     memory_desc_t scratchpad_md_;
@@ -554,7 +556,10 @@ protected:
 
     memory_tracking::registry_t scratchpad_registry_;
 
-    void init_pd_iterator_offset(int offset) { pd_iterator_offset_ = offset; }
+    void init_pd_iterator_position(int offset, int idx) {
+        pd_iterator_offset_ = offset;
+        impl_list_idx_ = idx;
+    }
     void init_skip_idx(int skip_idx) { skip_idx_ = skip_idx; }
 
     /** compares ws between fwd_pd and this (make sense to use for bwd_pd)
