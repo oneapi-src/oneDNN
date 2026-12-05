@@ -813,6 +813,16 @@ struct brgemm_desc_t {
                 || brgattr.use_intermediate_c_buffer || is_f4_fused_decompress;
     }
 
+    // Without post-ops (acc * s + b) * d may be computed by the kernels as
+    // acc * (s * d) + b * d: the dst scale is folded into the scales and the
+    // bias. This is done for an integer dst only: s * d and b * d are rounded
+    // separately, and when acc * s and b nearly cancel the error becomes
+    // noticeable in a non-integer dst.
+    bool can_fold_dst_scales() const {
+        return with_dst_scales && !with_eltwise && !with_binary && !with_sum
+                && types::is_integral_dt(dt_d);
+    }
+
     bool can_dispatch_uker() const noexcept {
         using namespace utils;
         return is_tmm

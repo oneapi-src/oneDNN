@@ -76,6 +76,16 @@
 --bia_dt=f32,s8
 --batch=option_set_int8
 
+## Scales and bias
+## The scales and the bias are applied with one fma, and the dst scale is
+## folded into them for an integer dst.
+--reset
+--brgemm-attr=,use_uker:1
+--dt=u8:s8:u8,s8:s8:f32
+--bia_dt=f32
+--attr-scales=src:common:0.5,wei:per_oc,src:common:0.5+wei:per_oc+dst:common:5,wei:common:0.5+dst:common:5
+--batch=option_set_int8
+
 # u8 wei
 ## Limited check (u8 wei is mostly unsupported)
 --reset

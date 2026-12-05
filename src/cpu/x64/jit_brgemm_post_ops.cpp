@@ -313,7 +313,67 @@ void dnnl::impl::cpu::x64::jit_brgemm_kernel_post_ops_t<Vmm>::apply_post_ops(
     if (req_comp) maybe_apply_comp(m_block, n_block, tail);
 
     const bool has_ptr_b_support = is_superset(brg_.isa_impl, avx512_core);
-    if (brg_.beta != 0 && brg_.with_src_scales) {
+    // On AVX-512 the scales and the bias are applied as acc * s + b with one
+    // FMA, with the same operations as apply_scales_and_bias() of the brgemm
+    // kernel.
+    const bool fold_scales = brg_.beta != 0 && isa_has_masks(brg_.isa_impl)
+            && (brg_.with_src_scales || brg_.with_wei_scales)
+            && !brg_.has_per_k_scales() && !brg_.with_weights_scale_adjust;
+    // See brgemm_desc_t::can_fold_dst_scales().
+    const bool fold_dst_scales = fold_scales && brg_.can_fold_dst_scales();
+    if (fold_scales) {
+        const auto vmm_scales = vmm_tmp(0);
+        const auto vmm_bias = vmm_tmp(1);
+        const auto vmm_src_scales = vmm_tmp(2);
+        const auto vmm_dst_scales = vmm_tmp(3);
+        // The src and dst scales pointers share a register.
+        if (brg_.with_src_scales) {
+            mov(aux_reg_src_scales, ptr[rsp + reg_src_scales_offs_]);
+            vbroadcastss(vmm_src_scales, ptr[aux_reg_src_scales]);
+        }
+        if (fold_dst_scales) {
+            mov(aux_reg_dst_scales, ptr[rsp + reg_dst_scales_offs_]);
+            vbroadcastss(vmm_dst_scales, ptr[aux_reg_dst_scales]);
+        }
+
+        for (int n = 0; n < n_block; n++) {
+            if (brg_.with_wei_scales) {
+                assert(brg_.dt_wei_scales == data_type::f32);
+                if (brg_.is_single_wei_scale) {
+                    vbroadcastss(vmm_scales, ptr[aux_reg_wei_scales]);
+                } else {
+                    const auto addr = ptr[aux_reg_wei_scales
+                            + brg_.is_per_n_wei_scales * sizeof(float)
+                                    * (n * brg_.ld_block)];
+                    vmovups(maybe_mask(vmm_scales, tail > 0, false, k_mask),
+                            addr);
+                }
+                if (brg_.with_src_scales)
+                    vmulps(vmm_scales, vmm_scales, vmm_src_scales);
+            } else {
+                vmovups(vmm_scales, vmm_src_scales);
+            }
+            if (brg_.with_bias) {
+                const auto bias_addr = ptr[aux_reg_bias
+                        + bia_typesize_ * (n * brg_.ld_block)];
+                cvt2ps(bia_dt_, vmm_bias, bias_addr, tail, false, k_mask);
+            }
+            if (fold_dst_scales) {
+                vmulps(vmm_scales, vmm_scales, vmm_dst_scales);
+                if (brg_.with_bias) vmulps(vmm_bias, vmm_bias, vmm_dst_scales);
+            }
+
+            for (int m = 0; m < m_block; m++) {
+                const auto vmm = vector(m, n);
+                if (brg_.with_bias)
+                    vfmadd213ps(vmm, vmm_scales, vmm_bias);
+                else
+                    vmulps(vmm, vmm, vmm_scales);
+            }
+        }
+    }
+
+    if (brg_.beta != 0 && brg_.with_src_scales && !fold_scales) {
         mov(aux_reg_src_scales, ptr[rsp + reg_src_scales_offs_]);
         auto vmm_src_scales = vmm_tmp(0);
         if (!has_ptr_b_support)
@@ -329,7 +389,7 @@ void dnnl::impl::cpu::x64::jit_brgemm_kernel_post_ops_t<Vmm>::apply_post_ops(
             }
         }
     }
-    if (brg_.beta != 0 && brg_.with_wei_scales) {
+    if (brg_.beta != 0 && brg_.with_wei_scales && !fold_scales) {
         assert(brg_.dt_wei_scales == data_type::f32);
 
         for_(int m = 0; m < m_block; m++)
@@ -381,7 +441,7 @@ void dnnl::impl::cpu::x64::jit_brgemm_kernel_post_ops_t<Vmm>::apply_post_ops(
         }
     }
 
-    if (brg_.beta != 0 && brg_.with_bias) {
+    if (brg_.beta != 0 && brg_.with_bias && !fold_scales) {
         for (int n = 0; n < n_block; n++) {
             auto vmm_bias = vmm_tmp(0);
             auto bias_addr
@@ -395,7 +455,7 @@ void dnnl::impl::cpu::x64::jit_brgemm_kernel_post_ops_t<Vmm>::apply_post_ops(
 
     if (postops_injector_) inject_attr_postops(m_block, n_block, tail);
 
-    if (brg_.beta != 0 && brg_.with_dst_scales) {
+    if (brg_.beta != 0 && brg_.with_dst_scales && !fold_dst_scales) {
         mov(aux_reg_dst_scales, ptr[rsp + reg_dst_scales_offs_]);
         auto vmm_dst_scales = vmm_tmp(0);
         if (!has_ptr_b_support)

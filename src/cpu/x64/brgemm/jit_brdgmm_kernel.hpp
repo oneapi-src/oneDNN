@@ -49,6 +49,18 @@ struct jit_brdgmm_kernel_t : public brgemm_kernel_t {
                         brg.zp_type_a == brgemm_broadcast_t::none);
     }
 
+    // On AVX-512 the src and wei scales and the bias are applied as
+    // acc * s + b with one FMA, where s is the product of the scales, as in
+    // apply_scales_and_bias() of the brgemm kernel.
+    static bool is_fold_scales(const brgemm_desc_t &brg) {
+        return isa_has_masks(brg.isa_impl)
+                && (brg.with_src_scales || brg.with_wei_scales);
+    }
+    // See brgemm_desc_t::can_fold_dst_scales().
+    static bool is_fold_dst_scales(const brgemm_desc_t &brg) {
+        return is_fold_scales(brg) && brg.can_fold_dst_scales();
+    }
+
     struct vmm_allocator_helper_t {
         vmm_allocator_helper_t(const brgemm_desc_t &brg)
             : aux_vmm_count_(0)
@@ -65,7 +77,10 @@ struct jit_brdgmm_kernel_t : public brgemm_kernel_t {
             , idx_vmm_bcast_(-1)
             , idx_vmm_s8s8_comp_(-1) {
 
-            if (brg.with_sum || brg.with_wei_scales) vmm_tmp_count_ = 2;
+            if (brg.with_sum || brg.with_wei_scales
+                    || (is_fold_scales(brg) && brg.with_bias))
+                vmm_tmp_count_ = 2;
+            if (is_fold_dst_scales(brg)) vmm_tmp_count_ = 3;
 
             // assign aux vmms
             if (is_fast_vnni_int8(brg)) idx_vmm_permute_ = aux_vmm_count_++;
@@ -209,6 +224,12 @@ private:
     const reg64_t reg_total_padding = reg_table_base;
     // reg_aux_bias changed in store_accumulators_apply_post_ops
     const injector_utils::reg64_savable_t reg_aux_bias {regscratchpad_, rax};
+    // The pointers of the FMA path in store_accumulators_apply_post_ops().
+    // They take the batch loop registers: when the accumulators are stored
+    // the compensation (reg_aux_zp_comp is r12 too) is already applied, and
+    // batch_loop() sets reg_BS_loop and reg_aux_A again before their use.
+    const reg64_t reg_aux_bias_fma = reg_BS_loop;
+    const reg64_t reg_aux_src_scales_fma = reg_aux_A;
     const injector_utils::reg64_savable_t reg_aux_src_scales {
             regscratchpad_, rax};
     // reg_aux_wei_scales changed in store_accumulators_apply_post_ops,
@@ -368,6 +389,8 @@ private:
     void batch_loop(int m_blocks, int n_blocks, bool has_n_tail);
     void cvt2ps(data_type_t type_in, const Vmm vmm_in, const Xbyak::Operand &op,
             bool mask_flag, bool store);
+    void load_wei_scales(
+            const Vmm vmm, const Xbyak::Address &addr, bool mask_flag);
     void apply_post_ops(int m_blocks, int n_blocks, bool has_n_tail);
     void maybe_transpose_interleaved_vnni_to_plain(
             int m_blocks, int n_blocks, bool has_n_tail);

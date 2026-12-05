@@ -327,6 +327,21 @@ void jit_brdgmm_kernel_t<Wmm>::apply_post_ops(
 }
 
 template <typename Wmm>
+void jit_brdgmm_kernel_t<Wmm>::load_wei_scales(
+        const Vmm vmm, const Xbyak::Address &addr, bool mask_flag) {
+    const Vmm vmm_masked = maybe_mask(vmm, mask_flag, false);
+    switch (brg.dt_wei_scales) {
+        case data_type::f32: uni_vmovups(vmm_masked, addr); break;
+        case data_type::bf16:
+            uni_vpmovzxwd(vmm_masked, addr);
+            uni_vpslld(vmm, vmm, 16);
+            break;
+        case data_type::f16: vcvtph2ps(vmm_masked, addr); break;
+        default: assert(!"unsupported wei_scales data type");
+    }
+}
+
+template <typename Wmm>
 void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
         int m_blocks, int n_blocks, bool has_n_tail) {
 
@@ -334,7 +349,73 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
     const int v_substep = vnni_substep();
     const bool has_ptr_b_support = is_superset(brg.isa_impl, avx512_core);
 
-    if (brg.with_src_scales) {
+    // See is_fold_scales().
+    const bool fold_scales = is_fold_scales(brg);
+    const bool fold_dst_scales = is_fold_dst_scales(brg);
+    if (fold_scales) {
+        const Vmm vmm_scales = vmm_tmp(0);
+        const Vmm vmm_bias = vmm_tmp(1);
+        const Vmm vmm_dst_scales = vmm_tmp(2);
+        // The dst and wei scales pointers may share a register, so the dst
+        // scale is loaded first.
+        if (fold_dst_scales) {
+            reg_aux_dst_scales.restore();
+            vbroadcastss(vmm_dst_scales, ptr[reg_aux_dst_scales]);
+        }
+        if (brg.with_bias) {
+            reg_aux_bias.restoreTo(reg_aux_bias_fma);
+            lea(reg_aux_bias_fma,
+                    ptr[reg_aux_bias_fma + reg_aux_N * brg.typesize_bias]);
+        }
+        if (brg.with_src_scales)
+            reg_aux_src_scales.restoreTo(reg_aux_src_scales_fma);
+        if (brg.with_wei_scales) {
+            reg_aux_wei_scales.restore();
+            if (!brg.is_single_wei_scale)
+                lea(reg_aux_wei_scales,
+                        ptr[reg_aux_wei_scales + reg_aux_N * sizeof(float)]);
+        }
+
+        for_(int v_i = 0; v_i < v_substep; ++v_i)
+        for (int n = 0; n < n_blocks; n++) {
+            const int substep_simd = get_substep_simd(n, v_i, has_n_tail);
+            if (substep_simd <= 0) continue;
+
+            const bool mask_flag = substep_simd < simd_w_;
+            if (brg.with_wei_scales) {
+                if (brg.is_single_wei_scale)
+                    vbroadcastss(vmm_scales, ptr[reg_aux_wei_scales]);
+                else
+                    load_wei_scales(vmm_scales,
+                            ptr[reg_aux_wei_scales + wei_scales_offset(n, v_i)],
+                            mask_flag);
+                if (brg.with_src_scales)
+                    vmulps(vmm_scales, vmm_scales,
+                            ptr_b[reg_aux_src_scales_fma]);
+            } else {
+                vbroadcastss(vmm_scales, ptr[reg_aux_src_scales_fma]);
+            }
+            if (brg.with_bias)
+                cvt2ps(brg.dt_bias, vmm_bias,
+                        ptr[reg_aux_bias_fma + bias_offset(n, v_i)], mask_flag,
+                        false);
+            if (fold_dst_scales) {
+                vmulps(vmm_scales, vmm_scales, vmm_dst_scales);
+                if (brg.with_bias) vmulps(vmm_bias, vmm_bias, vmm_dst_scales);
+            }
+
+            for (int m = 0; m < m_blocks; m++) {
+                const Vmm vmm = accm(m_blocks, n_blocks, m, n, v_i);
+                if (dq2ps_required) vcvtdq2ps(vmm, vmm);
+                if (brg.with_bias)
+                    vfmadd213ps(vmm, vmm_scales, vmm_bias);
+                else
+                    vmulps(vmm, vmm, vmm_scales);
+            }
+        }
+    }
+
+    if (brg.with_src_scales && !fold_scales) {
         reg_aux_src_scales.restore();
         auto vmm_src_scales = vmm_tmp(0);
         if (!has_ptr_b_support)
@@ -357,7 +438,7 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
         }
     }
 
-    if (brg.with_wei_scales) {
+    if (brg.with_wei_scales && !fold_scales) {
         reg_aux_wei_scales.restore();
         if (!brg.is_single_wei_scale) {
             assert(brg.dt_wei_scales == data_type::f32);
@@ -393,21 +474,7 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
                 }
             } else {
                 if (IMPLICATION(mask_flag, isa_has_masks(brg.isa_impl))) {
-                    const Vmm vmm_wei_scales_masked
-                            = maybe_mask(vmm_wei_scales, mask_flag, false);
-                    switch (brg.dt_wei_scales) {
-                        case data_type::f32:
-                            uni_vmovups(vmm_wei_scales_masked, addr);
-                            break;
-                        case data_type::bf16:
-                            uni_vpmovzxwd(vmm_wei_scales_masked, addr);
-                            uni_vpslld(vmm_wei_scales, vmm_wei_scales, 16);
-                            break;
-                        case data_type::f16:
-                            vcvtph2ps(vmm_wei_scales_masked, addr);
-                            break;
-                        default: assert(!"unsupported wei_scales data type");
-                    }
+                    load_wei_scales(vmm_wei_scales, addr, mask_flag);
                     vmulps(vmm, vmm, vmm_wei_scales);
                 } else {
                     load_data(
@@ -418,7 +485,8 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
         }
     }
 
-    if (brg.with_bias) {
+    const bool add_bias = brg.with_bias && !fold_scales;
+    if (add_bias) {
         reg_aux_bias.restore();
         lea(reg_aux_bias, ptr[reg_aux_bias + reg_aux_N * brg.typesize_bias]);
     }
@@ -428,7 +496,7 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
         auto vmm_bias = vmm_tmp(0);
         const int substep_simd = get_substep_simd(n, v_i, has_n_tail);
         if (substep_simd <= 0) continue;
-        if (brg.with_bias) {
+        if (add_bias) {
             auto ptr_bias = ptr[reg_aux_bias + bias_offset(n, v_i)];
             cvt2ps(brg.dt_bias, vmm_bias, ptr_bias, substep_simd != simd_w_,
                     false);
@@ -438,13 +506,13 @@ void jit_brdgmm_kernel_t<Wmm>::store_accumulators_apply_post_ops(
             // If src or wei scales were requested, conversion happened there.
             if (dq2ps_required && !(brg.with_src_scales || brg.with_wei_scales))
                 vcvtdq2ps(vmm, vmm);
-            if (brg.with_bias) { vaddps(vmm, vmm, vmm_bias); }
+            if (add_bias) { vaddps(vmm, vmm, vmm_bias); }
         }
     }
 
     if (postops_injector_) apply_post_ops(m_blocks, n_blocks, has_n_tail);
 
-    if (brg.with_dst_scales) {
+    if (brg.with_dst_scales && !fold_dst_scales) {
         reg_aux_dst_scales.restore();
         auto vmm_dst_scales = vmm_tmp(0);
         if (!has_ptr_b_support)
