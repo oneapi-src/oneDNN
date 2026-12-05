@@ -22,9 +22,11 @@
 #include <memory>
 
 #include "common/c_types_map.hpp"
+#include "common/dnnl_thread.hpp"
 #include "common/memory_tracking.hpp"
 #include "common/primitive.hpp"
 #include "common/utils.hpp"
+#include "common/verbose_msg.hpp"
 
 #include "cpu/aarch64/cpu_isa_traits.hpp"
 #include "cpu/cpu_softmax_pd.hpp"
@@ -48,48 +50,50 @@ struct jit_uni_softmax_fwd_t : public primitive_t {
                 JIT_IMPL_NAME_HELPER("jit:", isa, ""), jit_uni_softmax_fwd_t);
 
         status_t init(const engine_t *engine) {
-            auto is_dense = [&]() {
-                const memory_desc_wrapper src_d(src_md());
-                const auto &bd = src_d.blocking_desc();
-
-                if (!src_d.is_dense(true) || !src_d.only_padded_dim(axis()))
-                    return false;
-
-                if (src_d.is_plain()) return bd.strides[axis()] == 1;
-
-                // It is fine to use float here as the kernel uses halfs of
-                // vector registers.
-                const int blk_size = simd_elems(data_type_t::dnnl_f32, isa);
-                // 31 is a general limit, 4 is for unroll_regs_ = 16;
-                const size_t max_stride = (1LL << (31 - 4)) - 1;
-                const int last_blk = bd.inner_nblks - 1;
-                return bd.inner_blks[last_blk] == blk_size
-                        && bd.inner_idxs[last_blk] == axis()
-                        && sizeof(float) * bd.strides[axis()] < max_stride;
-            };
-
             using namespace data_type;
             using skip_mask_t = primitive_attr_t::skip_mask_t;
 
             const auto src_dt = src_md()->data_type;
             const auto dst_dt = dst_md()->data_type;
-            bool ok = mayiuse(isa) && is_fwd() && !has_zero_dim_memory()
-                    && utils::one_of(src_dt, f32, bf16, f16, s8, u8)
-                    && utils::one_of(dst_dt, f32, bf16, f16, s8, u8)
-                    && IMPLICATION(
-                            utils::one_of(bf16, src_dt, dst_dt), mayiuse_bf16())
-                    && IMPLICATION(isa == asimd,
-                            utils::one_of(src_dt, f32, f16)
-                                    && utils::one_of(dst_dt, f32, f16))
-                    && attr()->has_default_values(skip_mask_t::scales)
-                    && attr_scales_ok()
-                    && set_default_formats() == status::success;
-            if (!ok) return status::unimplemented;
 
-            ok = memory_desc_wrapper(src_md()).similar_to(
-                         memory_desc_wrapper(dst_md()), true, false, 0)
-                    && is_dense(); // not dense impl can be easily done
-            if (!ok) return status::unimplemented;
+            VDISPATCH_SOFTMAX(mayiuse(isa), VERBOSE_UNSUPPORTED_ISA);
+            VDISPATCH_SOFTMAX(is_fwd(), VERBOSE_BAD_PROPKIND);
+            VDISPATCH_SOFTMAX(
+                    !has_zero_dim_memory(), "zero dims are not supported");
+
+            VDISPATCH_SOFTMAX(utils::one_of(src_dt, f32, bf16, f16, s8, u8)
+                            && utils::one_of(dst_dt, f32, bf16, f16, s8, u8),
+                    VERBOSE_UNSUPPORTED_DT);
+
+            VDISPATCH_SOFTMAX(
+                    IMPLICATION(isa == asimd,
+                            (utils::one_of(src_dt, f32, f16)
+                                    && utils::one_of(dst_dt, f32, f16))),
+                    VERBOSE_UNSUPPORTED_DT);
+
+            VDISPATCH_SOFTMAX(IMPLICATION(utils::one_of(bf16, src_dt, dst_dt),
+                                      mayiuse_bf16()),
+                    VERBOSE_UNSUPPORTED_DT);
+
+            VDISPATCH_SOFTMAX(attr()->has_default_values(skip_mask_t::scales),
+                    VERBOSE_UNSUPPORTED_ATTR);
+
+            VDISPATCH_SOFTMAX(attr_scales_ok(), VERBOSE_UNSUPPORTED_SCALES_CFG);
+
+            VDISPATCH_SOFTMAX(set_default_formats() == status::success,
+                    VERBOSE_UNSUPPORTED_FORMAT_KIND);
+
+            const memory_desc_wrapper src_d(src_md());
+            VDISPATCH_SOFTMAX(
+                    src_d.is_plain(), VERBOSE_UNSUPPORTED_TAG_S, "src");
+            VDISPATCH_SOFTMAX(src_d.is_dense()
+                            && src_d.blocking_desc().strides[axis()] == 1,
+                    VERBOSE_UNSUPPORTED_MEM_STRIDE);
+
+            const bool src_and_dst_match = src_d.similar_to(
+                    memory_desc_wrapper(dst_md()), true, false, 0);
+            VDISPATCH_SOFTMAX(src_and_dst_match, VERBOSE_TENSOR_FORMAT_MISMATCH,
+                    "src", "dst");
 
             nthr_ = dnnl_get_max_threads();
             init_scratchpad();
@@ -134,50 +138,48 @@ struct jit_uni_softmax_bwd_t : public primitive_t {
                 JIT_IMPL_NAME_HELPER("jit:", isa, ""), jit_uni_softmax_bwd_t);
 
         status_t init(const engine_t *engine) {
-            auto is_dense = [&]() {
-                const memory_desc_wrapper dst_d(dst_md());
-                const auto &bd = dst_d.blocking_desc();
-
-                if (!dst_d.is_dense(true) || !dst_d.only_padded_dim(axis()))
-                    return false;
-
-                // It is fine to use float here as the kernel uses halfs of
-                // vector registers.
-                const int blk_size = simd_elems(data_type_t::dnnl_f32, isa);
-                if (dst_d.is_plain())
-                    return bd.strides[axis()] == 1;
-                else {
-                    // 31 is a general limit, 2 is for unroll_regs_ = 4;
-                    const size_t max_stride = (1LL << (31 - 2)) - 1;
-                    const int last_blk = bd.inner_nblks - 1;
-                    return bd.inner_blks[last_blk] == blk_size
-                            && bd.inner_idxs[last_blk] == axis()
-                            && sizeof(float) * bd.strides[axis()] < max_stride;
-                }
-            };
-
             using namespace data_type;
+            const auto diff_src_dt = diff_src_md()->data_type;
+            const auto dst_dt = dst_md()->data_type;
+            const auto diff_dst_dt = diff_dst_md()->data_type;
 
-            bool ok = mayiuse(isa) && !is_fwd() && !has_zero_dim_memory()
-                    && utils::one_of(dst_md()->data_type, f32, bf16)
-                    && utils::one_of(diff_dst_md()->data_type, f32, bf16)
-                    && utils::one_of(diff_src_md()->data_type, f32, bf16)
-                    && IMPLICATION(utils::one_of(bf16, dst_md()->data_type,
-                                           diff_dst_md()->data_type,
-                                           diff_src_md()->data_type),
-                            mayiuse_bf16())
-                    && attr()->has_default_values()
-                    && set_default_formats() == status::success;
+            VDISPATCH_SOFTMAX(mayiuse(isa), VERBOSE_UNSUPPORTED_ISA);
+            VDISPATCH_SOFTMAX(!is_fwd(), VERBOSE_BAD_PROPKIND);
+            VDISPATCH_SOFTMAX(
+                    !has_zero_dim_memory(), "zero dims are not supported");
+            VDISPATCH_SOFTMAX(utils::one_of(diff_src_dt, f32, bf16)
+                            && utils::one_of(dst_dt, f32, bf16)
+                            && utils::one_of(diff_dst_dt, f32, bf16),
+                    VERBOSE_UNSUPPORTED_DT);
 
-            if (!ok) return status::unimplemented;
+            VDISPATCH_SOFTMAX(IMPLICATION(utils::one_of(bf16, diff_src_dt,
+                                                  dst_dt, diff_dst_dt),
+                                      mayiuse_bf16()),
+                    VERBOSE_UNSUPPORTED_DT);
 
-            ok = memory_desc_wrapper(diff_src_md())
-                            .similar_to(memory_desc_wrapper(diff_dst_md()),
-                                    true, false, 0)
-                    && memory_desc_wrapper(diff_dst_md())
-                            == memory_desc_wrapper(dst_md())
-                    && is_dense(); // not dense impl can be easily done
-            if (!ok) return status::unimplemented;
+            VDISPATCH_SOFTMAX(
+                    attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
+
+            VDISPATCH_SOFTMAX(set_default_formats() == status::success,
+                    VERBOSE_UNSUPPORTED_FORMAT_KIND);
+
+            const memory_desc_wrapper diff_src_d(diff_src_md());
+            const memory_desc_wrapper diff_dst_d(diff_dst_md());
+            VDISPATCH_SOFTMAX(diff_src_d.is_plain(), VERBOSE_UNSUPPORTED_TAG_S,
+                    "diff_src");
+            VDISPATCH_SOFTMAX(diff_src_d.is_dense()
+                            && diff_src_d.blocking_desc().strides[axis()] == 1,
+                    VERBOSE_UNSUPPORTED_MEM_STRIDE);
+
+            const bool diff_src_and_diff_dst_match
+                    = diff_src_d.similar_to(diff_dst_d, true, false, 0);
+            VDISPATCH_SOFTMAX(diff_src_and_diff_dst_match,
+                    VERBOSE_TENSOR_FORMAT_MISMATCH, "diff_src", "diff_dst");
+
+            const bool dst_and_diff_dst_match
+                    = memory_desc_wrapper(dst_md()) == diff_dst_d;
+            VDISPATCH_SOFTMAX(dst_and_diff_dst_match,
+                    VERBOSE_TENSOR_FORMAT_MISMATCH, "dst", "diff_dst");
 
             return status::success;
         }
