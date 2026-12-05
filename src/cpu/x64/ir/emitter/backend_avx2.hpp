@@ -95,7 +95,7 @@ struct avx2_backend_t {
 
     // Store element 0 of `src`.
     void vstore_scalar(int base, dim_t disp, int s, data_type_t mem_dt,
-            data_type_t reg_dt) {
+            data_type_t reg_dt, std::bitset<32> /*unused_regs*/) {
         const auto addr = gen().ptr[Xbyak::Reg64(base) + (int)disp];
         if (mem_dt == data_type::f32 && reg_dt == data_type::f32)
             gen().vmovss(addr, Xbyak::Xmm(s));
