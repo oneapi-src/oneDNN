@@ -84,7 +84,7 @@ protected:
     // Until it's done we need to have primitive descriptor (`pd_`) and
     // engine (engine_) here.
     std::shared_ptr<dnnl::impl::primitive_desc_t> pd_;
-    const dnnl::impl::engine_t *engine_;
+    const dnnl::impl::engine_t *engine_ = nullptr;
 };
 
 #endif

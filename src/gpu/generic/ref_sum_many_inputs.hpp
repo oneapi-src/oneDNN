@@ -51,8 +51,7 @@ struct ref_sum_many_inputs_t : public gpu::primitive_t {
             VDISPATCH_SUM(n > max_num_tensors, VERBOSE_BAD_PARAM, "n_inputs");
 
             // the first kernel handles up to 8 inputs and remaining ones up to 7
-            const int n_kernels
-                    = n == 1 ? 1 : utils::div_up(n - 1, max_num_tensors - 1);
+            const int n_kernels = utils::div_up(n - 1, max_num_tensors - 1);
             base_pds_.resize(n_kernels);
             int in_arg_offset = 0;
             int n_remaining = n;

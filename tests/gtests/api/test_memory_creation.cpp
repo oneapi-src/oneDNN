@@ -17,6 +17,7 @@
 #include <cstring>
 #include <memory>
 #include <tuple>
+#include <vector>
 
 #include "dnnl_test_common.hpp"
 #include "gtest/gtest.h"
@@ -233,12 +234,11 @@ TEST_F(c_api_memory_test_t, TestZeroPadBoom) {
     ASSERT_TRUE(
             dnnl_success == dnnl_memory_create(&m, &md, e, DNNL_MEMORY_NONE));
 
-    void *p = malloc(dnnl_memory_desc_get_size(&md));
-    ASSERT_TRUE(p != nullptr);
-    EXPECT_TRUE(dnnl_success == dnnl_memory_set_data_handle(m, p)); // Boom
+    std::vector<char> buf(dnnl_memory_desc_get_size(&md));
+    EXPECT_TRUE(
+            dnnl_success == dnnl_memory_set_data_handle(m, buf.data())); // Boom
 
     EXPECT_TRUE(dnnl_success == dnnl_memory_destroy(m));
-    free(p);
 
     ASSERT_TRUE(dnnl_success == dnnl_engine_destroy(e));
 }

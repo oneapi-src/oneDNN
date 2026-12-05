@@ -97,12 +97,12 @@ status_t engine_impl_t::init() {
 
 status_t engine_impl_t::create_stream_impl(
         impl::stream_impl_t **stream_impl, unsigned flags) const {
-    auto *si = new xpu::ze::stream_impl_t(flags);
+    auto si = utils::make_unique<xpu::ze::stream_impl_t>(flags);
     if (!si) return status::out_of_memory;
 
     CHECK(si->init(context_, device_, kind()));
 
-    *stream_impl = si;
+    *stream_impl = si.release();
 
     return status::success;
 }
